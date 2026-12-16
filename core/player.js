@@ -27,9 +27,9 @@ export function halves(text) {
 export { audioKind, mp3FromFrame } from './audio-bytes.js';
 
 const stopped = () => new DOMException('已停止', 'AbortError');
-// How many items after the one playing are prepared in advance (2: one more than before, so a short
-// narration tail does not leave the next paragraph waiting for its audio).
-const LOOKAHEAD = 2;
+// How many items after the one playing are prepared in advance when the setting is missing or invalid.
+// Configurable in 设置/扩展面板 (0 = off, 1 = old behaviour, 2 = default, up to 4).
+const DEFAULT_LOOKAHEAD = 2;
 
 const copyLine = line => line ? { role: '', text: '', translation: '', emotion: '', ...structuredClone(line) } : null;
 function volumeValue(value) {
@@ -497,12 +497,16 @@ export class DialoguePlayer {
   made.then(value => value && this.sink.warm?.(value.blob)).catch(() => {});
   return { index, made };
  }
- /** Keeps the next LOOKAHEAD items made while the current one plays, so short pieces do not leave a gap. */
+ /** Keeps the configured number of upcoming items made while the current one plays, so short pieces do not leave a gap. */
  prefetchAhead(signal) {
   if (!this.lookahead) return;
+  const s = this.settingsOverride || this.settings();
+  const value = Number(s.general?.prefetchAhead);
+  const depth = Number.isInteger(value) && value >= 0 && value <= 4 ? value : DEFAULT_LOOKAHEAD;
   if (!(this.ahead instanceof Map)) this.ahead = new Map();
-  for (const index of this.ahead.keys()) if (index <= this.index) this.ahead.delete(index);
-  const last = Math.min(this.queue.length - 1, this.index + LOOKAHEAD);
+  for (const index of this.ahead.keys()) if (index <= this.index || index > this.index + depth) this.ahead.delete(index);
+  if (!depth) return;
+  const last = Math.min(this.queue.length - 1, this.index + depth);
   for (let index = this.index + 1; index <= last; index++) {
    if (this.ahead.has(index)) continue;
    const entry = this.makeAhead(index, signal);

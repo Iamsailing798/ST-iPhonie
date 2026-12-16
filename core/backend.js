@@ -757,6 +757,11 @@ export class TTSBackend {
             if (typeof patch.defaultLanguage !== 'string' || !patch.defaultLanguage.trim() || patch.defaultLanguage.length > 40) throw Error('默认语言无效');
             next.general.defaultLanguage = patch.defaultLanguage.trim();
         }
+        if ('prefetchAhead' in patch) {
+            const value = Number(patch.prefetchAhead);
+            if (!Number.isInteger(value) || value < 0 || value > 4) throw Error('预生成段数无效');
+            next.general.prefetchAhead = value;
+        }
         return this.save(next);
     }
     saveRoute(value, {mergeIds = []} = {}) {
