@@ -27,6 +27,9 @@ export function halves(text) {
 export { audioKind, mp3FromFrame } from './audio-bytes.js';
 
 const stopped = () => new DOMException('已停止', 'AbortError');
+// How many items after the one playing are prepared in advance (2: one more than before, so a short
+// narration tail does not leave the next paragraph waiting for its audio).
+const LOOKAHEAD = 2;
 
 const copyLine = line => line ? { role: '', text: '', translation: '', emotion: '', ...structuredClone(line) } : null;
 function volumeValue(value) {
@@ -47,6 +50,7 @@ export class BrowserAudio {
   this.pausedByUser = false;
   this.decoded = new Map();
   this.decodeBytes = 0;
+  this.chimeNodes = [];
  }
  unlock() {
   this.pausedByUser=false;
@@ -210,6 +214,34 @@ export class BrowserAudio {
   this.lipPeak = Math.max(.3, shape.loud, (this.lipPeak ?? .6) * .997);
   return shape;
  }
+ /** 整楼播完的提醒音：两声轻柔的提示音，复用已解锁的播放音频上下文。 */
+ chime() {
+  const ctx = this.context;
+  if (!ctx) return;
+  if (ctx.state === 'suspended') { try { ctx.resume().catch(() => {}); } catch {} }
+  for (const node of this.chimeNodes || []) { try { node.stop(); } catch {} }
+  const nodes = [];
+  const startAt = ctx.currentTime + 0.03;
+  const notes = [
+   { frequency: 659.25, offset: 0, duration: 0.45, gain: 0.12 },
+   { frequency: 880, offset: 0.16, duration: 0.65, gain: 0.10 },
+  ];
+  for (const note of notes) {
+   try {
+    const osc = ctx.createOscillator(), gain = ctx.createGain(), t0 = startAt + note.offset;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(note.frequency, t0);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(note.gain, t0 + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + note.duration);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + note.duration + 0.05);
+    nodes.push(osc);
+   } catch {}
+  }
+  this.chimeNodes = nodes;
+ }
  pause() { this.pausedByUser=true;return this.context?.suspend(); }
  resume() { this.pausedByUser=false;return this.context?.resume(); }
  stop() {
@@ -222,6 +254,8 @@ export class BrowserAudio {
  }
  close() {
   this.stop();
+  for (const node of this.chimeNodes || []) { try { node.stop(); } catch {} }
+  this.chimeNodes = [];
   const context = this.context;
   this.gain?.disconnect();
   this.analyser?.disconnect();
@@ -293,7 +327,7 @@ export class DialoguePlayer {
  }
  stop(message = '已停止') {
   this.epoch++;
-  this.ahead = null;
+  this.ahead = new Map();
   this.controller?.abort();
   this.controller = null;
   this.sink.stop();
@@ -303,6 +337,7 @@ export class DialoguePlayer {
   this.pending = null;
   this.settingsOverride = null;
   this.onFailure = null;
+  this.onComplete = null;
   this.resumePhase = null;
   this.stepwise = false; this.boundary = false;
   this.skipped = [];
@@ -312,7 +347,7 @@ export class DialoguePlayer {
   this.emit('idle', message);
  }
  /** ahead: while a line plays, the next one is already being made (a call: no pause between its sentences). */
- start(lines, valid = () => true, settingsOverride = null, {ahead = false, stepwise = false, onStart, startAt = 0, onFailure} = {}) {
+ start(lines, valid = () => true, settingsOverride = null, {ahead = false, stepwise = false, onStart, startAt = 0, onFailure, onComplete} = {}) {
   this.stop();
   this.settingsOverride = settingsOverride;
   this.lookahead = ahead;
@@ -323,6 +358,7 @@ export class DialoguePlayer {
   this.queue = lines.map(copyLine);
   this.index = startAt;
   this.onFailure = onFailure;
+  this.onComplete = onComplete;
   this.controller = new AbortController();
   this.line = this.queue[this.index];
   this.speaker = this.line.role || '';
@@ -450,7 +486,7 @@ export class DialoguePlayer {
   }
   return made;
  }
- /** Starts making the line at `index` now (one ahead of the one about to play); null when there is nothing to make. */
+ /** Starts making the line at `index` now (ahead of the one about to play); null when there is nothing to make. */
  makeAhead(index, signal) {
   const line = this.queue[index], s = this.settingsOverride || this.settings();
   if (!line || (line.narration && s.narration?.voice !== 'role')) return null;
@@ -460,6 +496,18 @@ export class DialoguePlayer {
   made.catch(() => {});
   made.then(value => value && this.sink.warm?.(value.blob)).catch(() => {});
   return { index, made };
+ }
+ /** Keeps the next LOOKAHEAD items made while the current one plays, so short pieces do not leave a gap. */
+ prefetchAhead(signal) {
+  if (!this.lookahead) return;
+  if (!(this.ahead instanceof Map)) this.ahead = new Map();
+  for (const index of this.ahead.keys()) if (index <= this.index) this.ahead.delete(index);
+  const last = Math.min(this.queue.length - 1, this.index + LOOKAHEAD);
+  for (let index = this.index + 1; index <= last; index++) {
+   if (this.ahead.has(index)) continue;
+   const entry = this.makeAhead(index, signal);
+   if (entry) this.ahead.set(index, entry);
+  }
  }
  async finishedLine(epoch) {
   if (!this.canContinue(epoch)) return false;
@@ -516,8 +564,9 @@ export class DialoguePlayer {
     }
     this.pending = null;
     // Made while the line before played (ahead): ready now. A failed one is tried again here, where its error shows.
-    const early = this.ahead?.index === this.index ? await this.ahead.made.catch(() => null) : null;
-    this.ahead = null;
+    const ahead = this.ahead instanceof Map ? this.ahead.get(this.index) : null;
+    const early = ahead ? await ahead.made.catch(() => null) : null;
+    if (this.ahead instanceof Map) this.ahead.delete(this.index);
     if (!this.canContinue(epoch)) return;
     const made = early || await this.make(line, route, s, signal, (fromCache, key) => {
      if (!this.canContinue(epoch)) return;
@@ -528,7 +577,7 @@ export class DialoguePlayer {
     const { key, blob, fromCache, effective, request } = made;
     this.requestKey = key;
     await this.prepared({ key, blob, line: copyLine(line), route: structuredClone(effective), request: structuredClone(request), fromCache });
-    if (this.lookahead) this.ahead = this.makeAhead(this.index + 1, signal);
+    this.prefetchAhead(signal);
     if (!await this.waitForResume(epoch)) return;
     this.emit('playing', '正在播放 · ' + line.role + (fromCache ? ' · 缓存' : ''));
     await this.sink.play(blob, signal, { effect: lineEffect(line), gain: roleVolume(route), onStart: this.onLineStart });
@@ -541,16 +590,20 @@ export class DialoguePlayer {
  }
  complete() {
   const skipped = this.skipped || [];
+  const onComplete = this.onComplete;
+  this.onComplete = null;
   this.queue = [];
   this.index = 0;
   this.pending = null;
   this.skipped = [];
   this.emit('idle', skipped.length ? `播放完成 · 跳过了还没选音色的${skipped.join('、')}` : '播放完成');
+  try { onComplete?.(); } catch {}
  }
  fail(epoch, signal, error) {
   if (!this.current(epoch) || signal.aborted) return;
   if (this.valid()) this.onFailure?.(this.index, this.queue);
   this.onFailure = null;
+  this.onComplete = null;
   this.queue = [];
   this.index = 0;
   this.pending = null;

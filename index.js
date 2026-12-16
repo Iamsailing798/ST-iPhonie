@@ -191,7 +191,7 @@ const KEEP_KEY='sttts.entry.zz-keep';
 function persist(next){return backend.save(next);}
 const voiceOn=()=>settings?.general?.voiceEnabled!==false;
 const storyWavesOn=()=>voiceOn()&&settings?.general?.hideStoryWaves!==true;
-function storeSettings(next){cachedRoutesRef=null;const voiced=voiceOn(),waves=storyWavesOn(),sounded=soundsOn(),compatGal=settings?.draw?.compatGallery===true,oldFormats=formats().join('\n'),reading=settings?.narration?.enabled===true;settings=next;syncPanelTheme();if(reading&&next.narration?.enabled!==true)player?.dropNarration();context().extensionSettings[NAMESPACE]=structuredClone(next);context().saveSettingsDebounced();if(active){memoryHost?.refreshStory();inject();syncFloating();vnHost?.refresh();if(voiced!==voiceOn()){player.stop();rerender();}else if(waves!==storyWavesOn()||sounded!==soundsOn()||compatGal!==(next?.draw?.compatGallery===true)||oldFormats!==formats().join('\n'))rerender();else scheduleRender();}}
+function storeSettings(next){cachedRoutesRef=null;const voiced=voiceOn(),waves=storyWavesOn(),sounded=soundsOn(),compatGal=settings?.draw?.compatGallery===true,oldFormats=formats().join('\n'),reading=settings?.narration?.enabled===true;settings=next;const autoReadBox=document.querySelector('#sttts-auto-read'),chimeBox=document.querySelector('#sttts-completion-chime');if(autoReadBox)autoReadBox.checked=next.general?.autoRead!==false;if(chimeBox)chimeBox.checked=next.general?.completionChime!==false;syncPanelTheme();if(reading&&next.narration?.enabled!==true)player?.dropNarration();context().extensionSettings[NAMESPACE]=structuredClone(next);context().saveSettingsDebounced();if(active){memoryHost?.refreshStory();inject();syncFloating();vnHost?.refresh();if(voiced!==voiceOn()){player.stop();rerender();}else if(waves!==storyWavesOn()||sounded!==soundsOn()||compatGal!==(next?.draw?.compatGallery===true)||oldFormats!==formats().join('\n'))rerender();else scheduleRender();}}
 // Hidden floors (/hide) are still the story: their waves play, and they can be voiced again.
 function currentMessage(id){const ctx=context(),message=ctx.chat[id];if(!storyReply(message))return null;return {message,chat:ctx.getCurrentChatId?.()??ctx.chatId,id,raw:message.mes,swipe:message.swipe_id};}
 // The same lines as when the reply was taken: another plugin writing into it around them (柏宝绘 adding its
@@ -309,6 +309,7 @@ async function afterStoryReply(id) {
  } catch(error) { if(error?.name!=='AbortError') notice(error.message); }
  if(!same()) return;
  receivedReplies.set(context().chat[id],entry);
+ maybeAutoReadReply(id);
  await chats?.storyReplied(id).catch(error=>owner.reportDiagnostic?.('正文手机接收',error,'warn'));
  if(!same()) return;
  if(canDraw()) host?.autoPictures(id,canDraw).catch(e=>notice(e.message));momentsHost?.storyReplied();appsHost?.storyReplied(id).catch(()=>{});
@@ -409,7 +410,15 @@ async function playMessage(id, index) {
  }
  if (queue.some(line => line.narration) && narration?.voice !== 'role') speech?.prime();
  return player.start(queue, () => unchanged(snap), null, {ahead:true, startAt,
-  onFailure:(failedAt, keptQueue)=>{ interruptedReply = {snap, index:failedAt, queue:keptQueue}; }});
+  onFailure:(failedAt, keptQueue)=>{ interruptedReply = {snap, index:failedAt, queue:keptQueue}; },
+  onComplete:()=>{ if(settings.general?.completionChime!==false){ try{ player.sink?.chime?.(); }catch{} } try { globalThis.dispatchEvent(new CustomEvent('stiphonie:floor-playback-complete', {detail:{id, chat:snap.chat}})); } catch {} }});
+}
+// 新回复自动整楼朗读：等配音标签就绪（回复后单独配音会先补标签）后直接调用整楼播放。
+function maybeAutoReadReply(id) {
+ if (!active || !voiceOn() || settings.general?.autoRead === false || settings.general?.voiceMode === 'manual' || storyGeneration.stopped || vnHost?.showing) return;
+ const snap = currentMessage(id);
+ if (!snap || !messageLines(snap).length) return;
+ playMessage(id).catch(error => { if (error?.name !== 'AbortError') notice(error.message); });
 }
 function playStepMessage(id){const snap=currentMessage(id);if(!snap)return;const same=playbackMessage&&unchanged(playbackMessage)&&playbackMessage.id===id;if(same&&player.stepwise&&['playing','generating','paused'].includes(player.phase))return player.toggle();const current=same?player.queue[player.index]?.uiIndex:0,lines=messageLines(snap).map((line,uiIndex)=>({...line,uiIndex}));selectedMessage=playbackMessage=snap;return player.start(lines.slice(Number.isInteger(current)?current:0),()=>unchanged(snap),null,{ahead:true,stepwise:true});}
 // 视觉小说: one line of a message, only when it has a voice (the stage never stops to ask for one).
@@ -1042,7 +1051,22 @@ function click(event){if(!active)return;soundHost?.unlock();if(pictures?.click(e
  }
  else if(action==='all')playMessage(id);else if(action==='line')playMessage(id,Number(owner.dataset.stttsLine));else if(action==='sound')soundHost?.tap(id,Number(owner.dataset.stttsSound)).catch(e=>notice(e.message));else if(action==='bgm')musicHost?.tap(id,Number(owner.dataset.stttsBgm)).catch(e=>notice('背景音乐：'+e.message));}
 const keyUnlock=()=>{if(active)soundHost?.unlock();};
-function mountEntry(){const mount=document.querySelector('#extensions_settings');if(!mount)return;const entry=document.createElement('div');entry.id='sttts-extension-entry';entry.innerHTML='<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" id="sttts-entry-header" tabindex="0"><b>ST-iPhonie</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><div class="sttts-entry-controls"><button type="button" id="sttts-all" class="menu_button">整条播放</button><button type="button" id="sttts-toggle" class="menu_button" disabled>暂停</button><button type="button" id="sttts-stop" class="menu_button" disabled>停止</button></div><span class="sttts-status" role="status">等待播放</span><button type="button" id="sttts-open" class="menu_button">打开小手机</button></div></div>';entry.querySelector('#sttts-all').addEventListener('click',playSelected);entry.querySelector('#sttts-toggle').addEventListener('click',()=>player.toggle());entry.querySelector('#sttts-stop').addEventListener('click',()=>player.stop());entry.querySelector('#sttts-open').addEventListener('click',()=>openPanel());entry.querySelector('#sttts-entry-header').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.currentTarget.click();}});mount.append(entry);}
+function mountEntry(){
+ const mount=document.querySelector('#extensions_settings');if(!mount)return;
+ const entry=document.createElement('div');entry.id='sttts-extension-entry';
+ entry.innerHTML='<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" id="sttts-entry-header" tabindex="0"><b>ST-iPhonie</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><div class="sttts-entry-controls"><button type="button" id="sttts-all" class="menu_button">整条播放</button><button type="button" id="sttts-toggle" class="menu_button" disabled>暂停</button><button type="button" id="sttts-stop" class="menu_button" disabled>停止</button></div><span class="sttts-status" role="status">等待播放</span><div class="sttts-entry-toggles"><label class="checkbox_label" title="新回复写完后自动整楼朗读；开启「整篇朗读」时连旁白一起读"><input type="checkbox" id="sttts-auto-read"><span>新回复自动朗读</span></label><label class="checkbox_label" title="任何整楼播放自然结束后响一声提示音"><input type="checkbox" id="sttts-completion-chime"><span>整楼播完提示音</span></label></div><button type="button" id="sttts-open" class="menu_button">打开小手机</button></div></div>';
+ entry.querySelector('#sttts-all').addEventListener('click',playSelected);
+ entry.querySelector('#sttts-toggle').addEventListener('click',()=>player.toggle());
+ entry.querySelector('#sttts-stop').addEventListener('click',()=>player.stop());
+ entry.querySelector('#sttts-open').addEventListener('click',()=>openPanel());
+ const autoRead=entry.querySelector('#sttts-auto-read'),chime=entry.querySelector('#sttts-completion-chime');
+ const syncToggles=()=>{autoRead.checked=settings.general?.autoRead!==false;chime.checked=settings.general?.completionChime!==false;};
+ syncToggles();
+ autoRead.addEventListener('change',()=>{try{backend.updateGeneral({autoRead:autoRead.checked});notice(autoRead.checked?'新回复写完后会自动整楼朗读':'已关闭新回复自动朗读');}catch(error){autoRead.checked=!autoRead.checked;notice(error.message);}});
+ chime.addEventListener('change',()=>{try{backend.updateGeneral({completionChime:chime.checked});notice(chime.checked?'整楼播完会响提示音':'已关闭整楼播完提示音');}catch(error){chime.checked=!chime.checked;notice(error.message);}});
+ entry.querySelector('#sttts-entry-header').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.currentTarget.click();}});
+ mount.append(entry);
+}
 // The tavern's 魔法棒 menu (left of the input) gets a 小手机 item too: a way in without the floating ball or the extensions panel.
 // The menu is made when the tavern starts; an extension enabled before that waits for it a little.
 function mountWand(tries=0){if(!active||document.querySelector('#sttts-wand-entry'))return;const menu=document.querySelector('#extensionsMenu');if(!menu){if(tries<40)setTimeout(()=>mountWand(tries+1),500);return;}const item=document.createElement('div');item.id='sttts-wand-entry';item.className='list-group-item flex-container flexGap5';item.title='打开 ST-iPhonie 小手机';item.innerHTML='<div class="fa-solid fa-mobile-screen-button extensionsMenuExtensionButton"></div><span>小手机</span>';item.addEventListener('click',()=>openPanel());menu.append(item);}
