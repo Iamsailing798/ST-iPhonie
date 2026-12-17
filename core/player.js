@@ -317,7 +317,7 @@ export class DialoguePlayer {
    const s = this.settings(), key = await this.lineKey(line);
    if (!key) return 'ungenerated';
    if (this.played.has(key)) return 'played';
-   return s.general.cacheEnabled && await this.cache.has(key) ? 'ready' : 'ungenerated';
+   return s.general.cacheEnabled && s.general.useCache !== false && await this.cache.has(key) ? 'ready' : 'ungenerated';
   } catch { return 'ungenerated'; }
  }
  emit(phase, message) {
@@ -422,9 +422,10 @@ export class DialoguePlayer {
   const made = await this.requestOf(line, route, s), { effective, key } = made;
   let { request } = made;
   if (!still()) return null;
-  const cacheEpoch = this.cache.epoch;
+  const cacheEpoch = this.cache.epoch, useCache = s.general.cacheEnabled && s.general.useCache !== false;
   if (this.readyEpoch !== cacheEpoch || !s.general.cacheEnabled) { this.readyAudio.clear(); this.readyBytes = 0; this.readyEpoch = cacheEpoch; }
-  let blob = s.general.cacheEnabled ? this.readyAudio.get(key) || await this.cache.get(key) : null;
+  // 朗读时使用缓存 off: every reading is made anew; the saved cache is left untouched (and still filled when 保存语音缓存 is on).
+  let blob = useCache ? this.readyAudio.get(key) || await this.cache.get(key) : null;
   if (!still()) return null;
   const fromCache = !!blob;
   found(fromCache, key);

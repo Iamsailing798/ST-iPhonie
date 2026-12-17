@@ -20,6 +20,7 @@ import {countExtraParams, normalizeExtraParams, parseExtraParams} from '../core/
 
 export function enginesApp(ctx) {
   const {api} = ctx, v = createView(ctx, 'engines'), drafts = new Map();
+  const splitTagList = text => [...new Set(String(text || '').split(/[\n、,，;；]+/).map(x => x.trim()).filter(Boolean))];
   let engine = null, dirty = false, subscription = null, subscriptionError = '', subscriptionStatus = 0, textDraft = null, textProfilePick = false, models = [], subscriptionLoad = 0;
   const voiceDirectories=new Map();
   // ComfyUI: what the last connection check found ({models, samplers, schedulers} or {error}), and the tavern's workflows.
@@ -776,7 +777,7 @@ export function enginesApp(ctx) {
       + balanceGroup()
       + (engine === 'custom' ? '' : groupTitle('参数'))
       + (engine === 'custom' ? customGroups(schema, c) : schema.groups).map((g, i) => `<details data-group="${engine}:${g.id}" ${i === 0 ? 'open' : ''}><summary>${esc(g.title)}</summary><div>${g.fields.map(f => control(f, c)).join('')}</div></details>`).join('')
-      + (tags.length || schema.sounds?.length ? `<details data-group="tags"><summary>情绪与语气标签</summary><div><div class="tags">${tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>${engine === 'mini' && c.model.startsWith('speech-2.8') ? '<div class="tags">' + ['laughs', 'chuckle', 'coughs', 'clear-throat', 'groans', 'breath', 'pant', 'inhale', 'exhale', 'gasps', 'sniffs', 'sighs', 'snorts', 'burps', 'lip-smacking', 'humming', 'hissing', 'emm', 'sneezes'].map(x => `<span class="tag">(${x})</span>`).join('') + '</div>' : ''}${schema.sounds?.length ? '<div class="tags">' + schema.sounds.map(x => `<span class="tag">(${esc(x)})</span>`).join('') + '</div>' : ''}<a href="${esc(schema.source)}" target="_blank" rel="noopener noreferrer">查看官方文档</a></div></details>` : '')
+      + (tags.length || schema.sounds?.length || engine === 'mimo' ? `<details data-group="tags"><summary>情绪与语气标签</summary><div><div class="tags">${tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>${engine === 'mini' && c.model.startsWith('speech-2.8') ? '<div class="tags">' + ['laughs', 'chuckle', 'coughs', 'clear-throat', 'groans', 'breath', 'pant', 'inhale', 'exhale', 'gasps', 'sniffs', 'sighs', 'snorts', 'burps', 'lip-smacking', 'humming', 'hissing', 'emm', 'sneezes'].map(x => `<span class="tag">(${x})</span>`).join('') + '</div>' : ''}${schema.sounds?.length ? '<div class="tags">' + schema.sounds.map(x => `<span class="tag">${engine === 'mimo' ? '[' + esc(x) + ']' : '(' + esc(x) + ')'}</span>`).join('') + '</div>' : ''}<a href="${esc(schema.source)}" target="_blank" rel="noopener noreferrer">查看官方文档</a>${engine === 'mimo' ? `<div class="mimo-tag-editor"><p class="hint">这组是 NSFW 专用预设用的 R18 词表：可以自己增删标签，改完点「保存标签」，NSFW 预设的朗读规则和句首声音标签的识别都会跟着用新标签（平常预设用内置的日常情绪词）；清空某一栏就不再使用那类标签。</p>${field('情绪词', `<textarea data-mimo-tag="styles" aria-label="情绪词" rows="3" spellcheck="false">${esc((schema.tags || []).join('、'))}</textarea>`, '写在台词句首圆括号里的词，如 (慵懒)；用顿号、逗号或换行分隔。')}${field('声音标签', `<textarea data-mimo-tag="sounds" aria-label="声音标签" rows="3" spellcheck="false">${esc((schema.sounds || []).map(x => '[' + x + ']').join('\n'))}</textarea>`, '写在台词里的方括号细节标签，如 [轻笑]、[叹气]；每行一个，方括号可写可不写。')}<div class="actions">${btn('save-mimo-tags', '保存标签', 'primary small')}${btn('reset-mimo-tags', '恢复默认标签', 'secondary small')}</div></div>` : ''}</div></details>` : '')
       + (engine === 'custom' ? `<div class="actions">${btn('custom-test', icon('play', true) + '试一试', 'secondary')}</div><p class="hint" data-custom-test style="white-space:pre-line"></p>` : '')
       + `<div class="savebar"><span class="save-state" data-save-state>${dirty ? '未保存' : '已保存'}</span>${btn('save-connection', '<span class="save-mark" aria-hidden="true">' + icon('check') + '</span><span>保存配置</span>', 'primary')}</div>`);
     paintFishCredits();
@@ -1545,6 +1546,20 @@ export function enginesApp(ctx) {
         const mark = v.root.querySelector('[data-action=save-connection] .save-mark');
         if (mark) { mark.classList.add('saved'); nudge(ctx.win, mark, [{transform: 'scale(.4)', opacity: 0}, {transform: 'scale(1.18)', opacity: 1, offset: .6}, {transform: 'none', opacity: 1}], {duration: 420, easing: 'bounce'}); }
         if (typed.trim()) loadBalance(engine, true);
+        break;
+      }
+      case 'save-mimo-tags': {
+        const styles = splitTagList(v.root.querySelector('[data-mimo-tag=styles]')?.value);
+        const sounds = splitTagList(v.root.querySelector('[data-mimo-tag=sounds]')?.value);
+        const saved = api.saveConnection('mimo', {tagLists: {styles, sounds}});
+        if (drafts.get('mimo')) drafts.get('mimo').tagLists = saved.tagLists;
+        render(); ctx.notify('MiMo 标签已保存，朗读规则会按新标签生成');
+        break;
+      }
+      case 'reset-mimo-tags': {
+        const saved = api.saveConnection('mimo', {tagLists: null});
+        if (drafts.get('mimo')) delete drafts.get('mimo').tagLists;
+        render(); ctx.notify('已恢复默认的情绪与语气标签');
         break;
       }
       case 'refresh-subscription': await v.busy(el, () => loadSubscription(true)); break;

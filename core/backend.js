@@ -740,7 +740,7 @@ export class TTSBackend {
     updateGeneral(patch) {
         if (!patch || typeof patch !== 'object') throw Error('设置格式无效');
         const next = this.getState();
-        for (const key of ['voiceEnabled', 'hideStoryWaves', 'storyTools', 'selectionCollect', 'cacheEnabled', 'floatingEnabled', 'waveformEnabled', 'wallpaperMotion', 'stripVoice', 'voiceExample', 'autoVoice', 'voiceIsland', 'pregenerate', 'autoRead', 'completionChime', 'clickResume', 'manualVoiceBundleAudio']) if (key in patch) {
+        for (const key of ['voiceEnabled', 'hideStoryWaves', 'storyTools', 'selectionCollect', 'cacheEnabled', 'floatingEnabled', 'waveformEnabled', 'wallpaperMotion', 'stripVoice', 'voiceExample', 'autoVoice', 'voiceIsland', 'pregenerate', 'autoRead', 'completionChime', 'clickResume', 'useCache', 'manualVoiceBundleAudio']) if (key in patch) {
             if (typeof patch[key] !== 'boolean') throw Error('开关设置无效'); next.general[key] = patch[key];
         }
         // 配音方式: the story model writes the voice tags itself ('inline'), or they are added after the reply ('separate').
@@ -773,6 +773,8 @@ export class TTSBackend {
         if (index >= 0 && next.routes[index].ref) route.ref = clone(next.routes[index].ref); else delete route.ref;
         // 角色资料: who they are, for the phone's apps when the tavern has no card for them.
         if (typeof route.persona === 'string') { route.persona = route.persona.slice(0, 4000); if (!route.persona.trim()) delete route.persona; } else delete route.persona;
+        // 角色风格说明: overrides the engine's global MiMo style instruction for this role when set.
+        if (typeof route.style === 'string') { route.style = route.style.slice(0, 2000); if (!route.style.trim()) delete route.style; } else delete route.style;
         // 固定负面: the tags kept away from this person in every picture.
         if (typeof route.negative === 'string') { route.negative = route.negative.slice(0, 1000); if (!route.negative.trim()) delete route.negative; } else delete route.negative;
         // 不分组, picked: it stays out of the group of its card too.
@@ -923,8 +925,12 @@ export class TTSBackend {
         if (engine === 'fish' && 'channel' in patch) { if (!['api', 'subscription'].includes(patch.channel)) throw Error('计费通道无效'); }
         else if (engine !== 'fish') delete patch.channel;
         delete patch.configs;
+        // MiMo's editable tag lists (情绪词 / 声音标签): both arrays, or null to go back to the built-in lists.
+        if (engine === 'mimo' && 'tagLists' in patch) patch.tagLists = TTSParameters.normalizeTagLists(patch.tagLists);
+        else if (engine !== 'mimo') delete patch.tagLists;
         const next = this.getState();
         next.connections[engine] = { ...next.connections[engine], ...patch, params: { ...next.connections[engine].params, ...clone(patch.params || {}) } };
+        if (engine === 'mimo' && next.connections.mimo.tagLists == null) delete next.connections.mimo.tagLists;
         this.save(next);
         return clone(this.settings.connections[engine]);
     }
@@ -4866,7 +4872,8 @@ export class TTSBackend {
             ...(field.key === 'references' ? { help: '参考音频保存在当前浏览器，按酒馆账户隔离。' } : {}),
             ...(field.key === 'samples' ? { help: '上传 mp3 或 wav（编码后不超过 10 MB），起个名字，角色的音色填这个名字。保存在当前浏览器，按酒馆账户隔离。' } : {}),
         })) }));
-        return { engine, ...catalog, connection: current, tags: TTSParameters.tags(engine, current.model), tagNote: TTSParameters.tagNote(engine, current.model), sounds: current.model === 's1' && engine === 'fish' ? [...TTSParameters.vocab.FISH_S1_TONES, ...TTSParameters.vocab.FISH_S1_SOUNDS] : [], sourceDate: engine==='doubao'?'2026-10-18':'2026-09-30' };
+        const mimo = engine === 'mimo' ? TTSParameters.mimoVocab(current) : null;
+        return { engine, ...catalog, connection: current, tags: TTSParameters.tags(engine, current.model, current), tagNote: TTSParameters.tagNote(engine, current.model), sounds: mimo ? mimo.sounds : current.model === 's1' && engine === 'fish' ? [...TTSParameters.vocab.FISH_S1_TONES, ...TTSParameters.vocab.FISH_S1_SOUNDS] : [], sourceDate: engine==='doubao'?'2026-10-18':'2026-09-30' };
     }
     audioInfo(audio) {
         return { key: audio.key, line: clone(audio.line), route: clone(audio.route), bytes: audio.blob.size, fromCache: audio.fromCache };
@@ -4994,10 +5001,19 @@ export class TTSBackend {
         const emotion = customEmotion || 'calm';
         this.player.start([{ role: route.name, emotion, text, translation: '' }], () => !this.closed && revision === this.revision, temporary);
     }
-    async clearCache() {
-        this.player.stop('缓存已清理'); this.prepared = null;
-        await this.cache.clear(); this.assertOpen(); this.player.played.clear();
-        this.emit('library', { collection: 'cache' }); return this.cache.stats();
+    /** 清空语音缓存；{ onlyDialogue: true } 只清角色台词，旁白音频保留. */
+    async clearCache(options = {}) {
+        const onlyDialogue = options?.onlyDialogue === true;
+        const isNarration = row => {
+            const line = row?.metadata?.line;
+            if (!line) return row?.metadata?.route?.name === NARRATOR;
+            // 整篇朗读切出的旁白没有 uiIndex；未配音角色借用旁白声音时仍带 uiIndex，算角色台词。
+            return (line.narration === true || line.role === NARRATOR) && !Number.isInteger(line.uiIndex);
+        };
+        this.player.stop(onlyDialogue ? '台词缓存已清理' : '缓存已清理'); this.prepared = null;
+        const { removed } = await this.cache.clear(onlyDialogue ? row => !isNarration(row) : null);
+        this.assertOpen(); this.player.played.clear();
+        this.emit('library', { collection: 'cache' }); return { ...await this.cache.stats(), removed };
     }
     async getPhone() { return { ...await this.library.getPhone(), theme: this.settings.theme }; }
     async savePhone(patch) {
@@ -5106,7 +5122,7 @@ export class TTSBackend {
             customSetList: () => this.customSetList(), saveCustomSet: patch => this.saveCustomSet(clone(patch || {})), selectCustomSet: id => this.selectCustomSet(String(id)), deleteCustomSet: id => this.deleteCustomSet(String(id)),
             audition: (route, options) => this.audition(route, clone(options || {})), customTest: connection => this.customTest(clone(connection || null)), customReach: address => this.customReach(String(address ?? '')), customDetect: address => this.customDetect(String(address ?? '')), customScan: () => this.customScan(), customFindVoices: params => this.customFindVoices(clone(params || {})), lineState: line => this.player.lineState(line),
             setVolume: value => this.savePhone({ volume: value }), getVolume: () => this.player.getVolume(),
-            cacheStats: () => this.cache.stats(), clearCache: () => this.clearCache(), listAudio: () => this.cache.list(),
+            cacheStats: () => this.cache.stats(), clearCache: () => this.clearCache(), clearDialogueCache: () => this.clearCache({ onlyDialogue: true }), listAudio: () => this.cache.list(),
             deleteAudio: async key => { if (this.player.requestKey === key) this.player.stop('音频已删除'); if (this.prepared?.key === key) this.prepared = null; await this.cache.remove(key); this.emit('library', { collection: 'cache' }); },
             latestAudio: () => this.prepared ? this.audioInfo(this.prepared) : null,
             favoriteAudio: key => this.favoriteAudio(key), audioFile: ref => this.audioFile(ref),
@@ -5239,7 +5255,8 @@ export class TTSBackend {
         return Object.freeze({ apiVersion: BACKEND_API_VERSION, defaultPrompt: DEFAULT_PROMPT, get defaultFormat() { return builtinVoiceFormat(DEFAULT_FORMAT,settings().general.shortTags); },
             get picTagFormat() { return settings().general.shortTags ? PIC_TAG_FORMAT.replaceAll('img>', 'i-img>') : PIC_TAG_FORMAT; }, defaultDrawRule: DEFAULT_DRAW_RULE, drawCountMax: DRAW_COUNT_MAX, defaultChatPreset: Object.freeze((({ id, ...rest }) => rest)(defaultChat().presets[0])),
             // The shipped presets of each kind, without ids: for 恢复默认 in the preset app.
-            get defaultVoicePreset() { const {id, ...preset} = freshState().presets[0]; preset.format = this.defaultFormat; return Object.freeze(preset); }, defaultDrawPreset: Object.freeze((({ id, ...rest }) => rest)(defaultDraw().presets[0])),
+            get defaultVoicePresets() { const format = this.defaultFormat; return Object.freeze(freshState().presets.map(({id, ...preset}) => Object.freeze({...preset, format}))); },
+            get defaultVoicePreset() { return this.defaultVoicePresets[0]; }, defaultDrawPreset: Object.freeze((({ id, ...rest }) => rest)(defaultDraw().presets[0])),
             drawCatalog: Object.freeze({ models: NAI_MODELS, modelNames: NAI_MODEL_NAMES, samplers: NAI_SAMPLERS, schedules: NAI_SCHEDULES, engines: DRAW_ENGINES, engineNames: DRAW_ENGINE_NAMES, gptModels: GPT_IMAGE_MODELS, gptQualities: GPT_QUALITIES, comfyWorkflow: DEFAULT_COMFY_WORKFLOW }),
             phoneCatalog: Object.freeze({ apps: PHONE_APPS, wallpapers: PHONE_WALLPAPERS, glyphs: PHONE_GLYPHS, skins: PHONE_SKINS }),
             ...Object.fromEntries(Object.entries(methods).map(([name, fn]) => [name, (...args) => { if(name==='reportDiagnostic'&&this.closed)return; this.assertOpen(); const failed = error => { if (!['reportDiagnostic','getRequestLogs','clearRequestLogs'].includes(name)) this.reportDiagnostic('小手机操作', {operation: name, message: error?.message || String(error), stack: error?.stack}, error?.name === 'AbortError'||error?.operation==='subscription' ? 'warn' : 'error'); throw error; }; try { const result = fn(...args); return result?.catch ? result.catch(failed) : result; } catch (error) { return failed(error); } }])),

@@ -316,6 +316,7 @@ export function rolesApp(ctx) {
           ${mimo === 'design'
             ? field('音色描述', textArea('voice', r.voice, 'rows="3" placeholder="例如：二十岁出头的女生，声音清亮，带点慵懒，说话慢悠悠的"'), '用一到四句话描述：性别年龄、音色质感、情绪语气、语速节奏。不要写混响、回声这类后期效果，也不要写“普通”“正常”这种模糊的词。')
             : field(mimo === 'clone' ? '克隆样本' : r.engine === 'custom' ? '音色' : '音色 ID', input('voice', r.voice, 'text', `placeholder="${mimo === 'clone' ? '填克隆样本的名字，或从列表选择' : r.engine === 'custom' ? '音色的名字或者音色 ID，或从列表选择' : '粘贴音色 ID 或从列表选择'}" autocomplete="off"`), r.engine === 'custom' ? '「自己的接口」里添加过的音色写它的名字；没添加的，直接填服务认的音色 ID 就行（比如公益站音色页网址的最后一段，粘贴整个网址也可以）。服务列出了音色的，「从列表选」里都有。' : '')}
+          ${r.engine === 'mimo' ? field('角色风格说明', textArea('style', r.style || '', 'rows="3" maxlength="2000" placeholder="只对这个角色生效，覆盖引擎里的全局「风格说明」。例如：低哑慵懒的声线，带一点气声和鼻音；语速偏慢，尾音轻轻压低；呼吸和停顿明显，像贴着耳边说话。"'), '可选。填了就用这段作为这个角色的 MiMo 风格指令（user 消息），覆盖 MiMo 引擎里的「风格说明」；留空则用全局风格说明。可以按导演模式写：声线质感、语速节奏、气息停顿、尾音和情绪张力；仅用于成年角色。') : ''}
         </div>
         <details data-group="role-voice-tune"><summary>试听、语速与音量<small class="fold-note" data-role-tune-label>${esc(tuneSummary(r, c))}</small></summary><div class="fold-body">
           <div class="role-tune-block">

@@ -1,4 +1,6 @@
 export const DEFAULT_PROMPT = "正常续写正文与叙事，不要改变角色人设或写作风格。\n每一次角色真正说出口的台词，都必须完整写成 {{格式}}，不得留下没有语音标签的对白。标签前的译文是完整、自然的中文；标签内的文本是同一句台词的完整原语言版本，逐句对应、语义与信息完全一致，不概括、不漏译、不额外扩写。\n角色、情绪、译文和文本都必须填写实际内容。台词语言遵循：{{语言}}。旁白、动作、环境和心理描写继续写成普通正文。\n不要解释规则或输出代码块，不为未说出口的内容生成语音标签。";
+// The NSFW preset's own entry: every spoken line (ordinary ones included) uses the R18 tag vocabulary of the reading rules.
+export const NSFW_PROMPT = "【全台词配音 · NSFW 专用预设】\n本预设下，正文里每一次角色真正说出口的台词——问候、短答、感叹、打断、连续发言、日常闲聊——都必须完整写成 {{格式}}，不得留下没有语音标签的对白，不能只给亲密场景的台词配音。\n情绪字段一律使用 R18 相关的情绪/语气词（按朗读规则里列出的词选，可叠加多个），不要使用普通日常情绪词；亲密场景可以在呼吸、停顿、尾音和声音变化处多插方括号声音标签。\n旁白、动作、环境和心理描写继续写成普通正文，台词语言遵循：{{语言}}。";
 export const isPlaceholderRole=name=>/^(?:\{\{?\s*(?:角色|角色名|名字|姓名|名称|人物|人物名|对象|role|speaker|char|name)\s*\}?\}|名字|角色名|姓名|人物名|未配置角色)$/iu.test(String(name||'').trim());
 // Plain paired tags (no attributes), so other plugins that exclude <tag></tag> blocks can drop the voice text.
 export const DEFAULT_FORMAT = '“{译文}”<tts>{角色}|{情绪}|{文本}</tts>';

@@ -535,7 +535,7 @@ export function settingsApp(ctx) {
     const chatPictures = api.chatPictureStats?.() || null, st = api.syncStatus?.();
     const s = api.getState();
     v.draw(heading('存储空间', '', 'Storage')
-      + `<div class="group">${toggle('cacheEnabled', '保存语音缓存', s.general.cacheEnabled, '已生成的音频用于重播。清缓存不会删除收藏、相册、备忘录或参考音频。')}
+      + `<div class="group">${toggle('cacheEnabled', '保存语音缓存', s.general.cacheEnabled, '已生成的音频用于重播。清缓存不会删除收藏、相册、备忘录或参考音频。')}${toggle('useCache', '朗读时使用缓存', s.general.useCache !== false, '开启时优先播放已缓存的语音；关闭后每次朗读都会重新生成语音，不读取缓存（缓存仍按「保存语音缓存」保存）。')}
           ${st?.available && !st?.enabled ? `<div class="setting-row"><span class="row-text"><strong>防清缓存丢失</strong><small>当前资料仅保存在浏览器中，开启保存到酒馆可自动备份到酒馆目录</small></span>${btn('sync-quick-enable', '开启同步', 'chip-button')}</div>` : ''}
           ${storageFold(cache, library, drawn, chatPictures, budget, kept)}</div>`
       + groupTitle('清理')
@@ -677,7 +677,7 @@ export function settingsApp(ctx) {
       return;
     }
     // (正文语音's and 正文出图's switches are in their sheets.)
-    if (['shortTags', 'hideStoryWaves', 'storyTools', 'voiceIsland', 'floatingEnabled', 'waveformEnabled', 'cacheEnabled', 'wallpaperMotion'].includes(key)) api.updateGeneral({[key]: el.checked});
+    if (['shortTags', 'hideStoryWaves', 'storyTools', 'voiceIsland', 'floatingEnabled', 'waveformEnabled', 'cacheEnabled', 'useCache', 'wallpaperMotion'].includes(key)) api.updateGeneral({[key]: el.checked});
     else if (key === 'volume') await api.setVolume(Number(el.value) / 100);
     else if (key === 'lockOnOpen') await api.savePhone({lockOnOpen: el.checked});
     else if (key === 'partition') { api.saveChatOptions({partition: el.value}); ctx.notify({card: '已按角色卡分开', chat: '已按聊天分开：开新聊天就是一部新手机'}[el.value] || '已关闭分区，所有内容一起显示'); }

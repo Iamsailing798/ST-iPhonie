@@ -180,13 +180,24 @@ export class AudioCache {
   }));
   this._keys?.delete(this.id(key));
  }
- async clear() {
+ // match(row) chooses which of this account's lines go; without it every line goes. Returns how many went.
+ async clear(match = null) {
   this.epoch++; if(!await this.open()) throw Error('无法访问本机语音缓存');
+  const pick = typeof match === 'function' ? match : null;
+  let removed = 0;
   await this.transaction('readwrite', s => {
-   const ids = s.meta.index('scope').getAllKeys(this.scope);
-   ids.onsuccess = () => { for (const id of ids.result) { s.audio.delete(id); s.meta.delete(id); } s.sums.put({scope: this.scope, bytes: 0, count: 0}); };
+   const rows = s.meta.index('scope').getAll(this.scope);
+   rows.onsuccess = () => {
+    let bytes = 0, count = 0;
+    for (const row of rows.result) {
+     if (!pick || pick(row)) { s.audio.delete(row.id); s.meta.delete(row.id); removed++; }
+     else { bytes += row.size || 0; count++; }
+    }
+    s.sums.put({scope: this.scope, bytes, count});
+   };
   });
-  this._keys = new Set();
+  this._keys = null; this._keysLoad = null;
+  return { removed };
  }
  async close() {
   if (this.closed) return this.closing;

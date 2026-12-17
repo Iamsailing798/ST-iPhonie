@@ -39,7 +39,7 @@ const eleven={model:'eleven_v4',models:['eleven_v4','eleven_v4_turbo','eleven_v3
 // the 风格说明 (and, for voice design, the role's voice description). Answers base64 WAV, 24 kHz mono.
 const MIMO_VOICES=[['冰糖','冰糖 · 中文女声'],['茉莉','茉莉 · 中文女声'],['苏打','苏打 · 中文男声'],['白桦','白桦 · 中文男声'],['Mia','Mia · 英文女声'],['Chloe','Chloe · 英文女声'],['Milo','Milo · 英文男声'],['Dean','Dean · 英文男声'],['mimo_default','默认音色']];
 const mimo={model:'mimo-v2.5-tts',models:['mimo-v2.5-tts','mimo-v2.5-tts-voicedesign','mimo-v2.5-tts-voiceclone'],source:'https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5',groups:[
- group('common','常用设置',[t('style','风格说明','每句都带上的整体表演要求，如「温柔，语速稍慢，像在耳边说话」，留空不发。音色设计模型会把它接在角色的音色描述后面。','textarea')]),
+ group('common','常用设置',[t('style','风格说明','每句都带上的整体表演要求，如「低哑慵懒，带一点气声，语速偏慢，尾音轻轻压低，像贴着耳边说话」；留空不发。音色设计模型会把它接在角色的音色描述后面。','textarea')]),
  group('clone','克隆样本',[rows('samples','克隆样本',[{...t('audio','音频文件'),type:'file'},t('name','名字')],20,'声音克隆模型用：上传 mp3 或 wav（编码后不超过 10 MB），起个名字，角色的音色填这个名字。文件保存在当前浏览器。')])
 ]};
 const mimoMode=model=>model.endsWith('voicedesign')?'design':model.endsWith('voiceclone')?'clone':'preset';
@@ -162,12 +162,12 @@ function setPath(target,key,value){const parts=key.split('.');let node=target;fo
 // ElevenLabs defaults are left out of requests: a model may reject a field it does not know even when it holds the default
 // (eleven_v4 rejects apply_language_text_normalization:false).
 const ELEVEN_DEFAULTS={apply_text_normalization:'auto',apply_language_text_normalization:false,use_pvc_as_ivc:false,enable_logging:true};
-function requestPreview(key,c,voice='角色音色 ID',text='雨还没停。再坐一会儿吧。',model=c.model){c=structuredClone(c);c.model=model;normalize(key,c);const values=activeParameters(key,c);let body={},query={};for(let [k,v] of Object.entries(values)){if(['dictionary_mode','inline_dictionary'].includes(k))continue;if(key==='eleven'&&Object.hasOwn(ELEVEN_DEFAULTS,k)&&ELEVEN_DEFAULTS[k]===v)continue;if(key==='eleven'&&['output_format','enable_logging','optimize_streaming_latency'].includes(k)){query[k]=v;continue;}const f=catalogs[key].groups.flatMap(g=>g.fields).find(f=>f.key===k);if(f?.type==='lines')v=String(v).split('\n').map(x=>x.trim()).filter(Boolean);setPath(body,k,v);}
+function requestPreview(key,c,voice='角色音色 ID',text='雨还没停。再坐一会儿吧。',model=c.model,roleStyle=''){c=structuredClone(c);c.model=model;normalize(key,c);const values=activeParameters(key,c);let body={},query={};for(let [k,v] of Object.entries(values)){if(['dictionary_mode','inline_dictionary'].includes(k))continue;if(key==='eleven'&&Object.hasOwn(ELEVEN_DEFAULTS,k)&&ELEVEN_DEFAULTS[k]===v)continue;if(key==='eleven'&&['output_format','enable_logging','optimize_streaming_latency'].includes(k)){query[k]=v;continue;}const f=catalogs[key].groups.flatMap(g=>g.fields).find(f=>f.key===k);if(f?.type==='lines')v=String(v).split('\n').map(x=>x.trim()).filter(Boolean);setPath(body,k,v);}
  if(key==='doubao')return buildDoubaoRequest(c,{voice},{text});
  if(key==='fish'){if(c.params.dictionary_mode==='inline'&&c.params.inline_dictionary.length)body.pronunciation_dictionary=[{items:c.params.inline_dictionary}];if(body.references)body.references=body.references.map(r=>({audio:'[本地参考音频：'+r.audio+']',text:r.text}));const format=body.format;delete body.format;const compat={url:fishBase(c)+'/compat/v1/audio/speech',body:{model:'fish-audio/'+model,input:text,voice:body.references?'':voice,response_format:format,provider:{options:{'fish-audio':structuredClone(body)}}}};
  // Fish's own /v1/tts: the model in a header, the same fields at the top (the compat request is kept for the cache).
  if(!fishNative({...c,model}))return compat;return {url:fishBase(c)+'/v1/tts',headers:{model},native:true,compat,body:{text,...(body.references||!voice?{}:{reference_id:voice}),format,...body}};}
- if(key==='mimo'){const mode=mimoMode(model),style=[mode==='design'?voice:'',c.params.style].map(x=>String(x||'').trim()).filter(Boolean).join('\n'),audio={format:'wav'};
+ if(key==='mimo'){const mode=mimoMode(model),style=[mode==='design'?voice:'',String(roleStyle||'').trim()||c.params.style].map(x=>String(x||'').trim()).filter(Boolean).join('\n'),audio={format:'wav'};
   if(mode==='preset')audio.voice=voice;else if(mode==='clone')audio.voice='[克隆样本：'+voice+']';
   return {url:'https://api.xiaomimimo.com/v1/chat/completions',body:{model,messages:[...(style?[{role:'user',content:style}]:[]),{role:'assistant',content:text}],audio}};}
  if(key==='mini'){body.model=model;body.text=text;body.voice_setting??={};body.voice_setting.voice_id=body.timbre_weights?.length?'':voice;return {url:'https://'+(c.region==='cn'?'api.minimaxi.com':c.region==='uw'?'api-uw.minimax.io':'api.minimax.io')+'/v1/t2a_v2',body};}
@@ -186,21 +186,54 @@ const FISH_S2_TONES=['in a hurry tone','shouting','screaming','whispering','soft
 const FISH_S2_SOUNDS=['laughing','chuckling','sobbing','crying loudly','sighing','groaning','panting','gasping','yawning','clear throat','break','long-break'];
 const MINI_SOUNDS=['laughs','chuckle','coughs','clear-throat','groans','breath','pant','inhale','exhale','gasps','sniffs','sighs','snorts','burps','lip-smacking','humming','hissing','emm','sneezes'];
 const ELEVEN_TAGS=['laughs','laughs harder','starts laughing','whispers','sighs','exhales','sarcastic','curious','excited','crying','mischievously','shouting','nervous','sad','angry'];
-const MIMO_STYLES=['开心','悲伤','愤怒','恐惧','惊讶','兴奋','委屈','平静','冷漠','怅然','欣慰','无奈','愧疚','释然','嫉妒','厌倦','忐忑','动情','温柔','高冷','活泼','严肃','慵懒','俏皮','深沉','干练','凌厉'];
-const MIMO_SOUNDS=['吸气','深呼吸','叹气','长叹一口气','喘息','屏息','紧张','害怕','激动','疲惫','撒娇','心虚','震惊','不耐烦','颤抖','声音颤抖','变调','破音','鼻音','气声','沙哑','笑','轻笑','大笑','冷笑','抽泣','呜咽','哽咽','嚎啕大哭'];
+const MIMO_STYLES=['动情','低哑','沙哑','气声','耳语','隐忍','魅惑','勾人','黏腻','娇媚','娇嗔','撩人','缠绵','缱绻','欲拒还迎','急促','失神','满足','渴望','颤抖','甜腻','暧昧','宠溺','发情','媚态','迷离','娇喘','欲求不满','潮红','求饶'];
+const MIMO_SOUNDS=['喘息','娇喘','低喘','呻吟','闷哼','轻哼','抽气','屏息','吞咽','气声','沙哑','颤抖','声音颤抖','变调','破音','鼻音','低语','耳语'];
+// The normal preset's MiMo tags (not shown on the engine card, which edits the R18 lists above).
+const MIMO_STYLES_NORMAL=['开心','高兴','兴奋','温柔','平静','冷静','认真','自信','俏皮','活泼','慵懒','轻松','无奈','疑惑','好奇','惊讶','担心','紧张','害怕','愤怒','生气','不满','委屈','难过','悲伤','失落','害羞','尴尬','心虚','撒娇','亲昵','宠溺','深情','克制','隐忍','疲惫','冷淡','关切','调侃','欣慰','感慨','急切','低沉','轻快','沉稳','犹豫','坚定'];
+const MIMO_SOUNDS_NORMAL=['笑','轻笑','大笑','冷笑','叹气','长叹一口气','吸气','呼气','深呼吸','喘息','屏息','低语','小声','耳语','沉默片刻','语速放慢','语速加快','哽咽','抽泣','呜咽','颤抖','声音颤抖','鼻音','气声','沙哑','变调','破音','紧张','害怕','激动','委屈','撒娇','心虚','震惊','不耐烦'];
+// Non-R18 inline tags only for spotting a leading [...] as a sound tag (so the (情绪) tag stays in front of [笑] etc.); they are not offered as tags.
+const MIMO_INLINE_HINTS=['笑','轻笑','大笑','冷笑','叹气','长叹一口气','吸气','呼气','深呼吸','抽泣','呜咽','哽咽','小声','沉默片刻'];
+// The user may edit MiMo's lists on its engine card (connection.tagLists). Words are trimmed and kept unique.
+function cleanMimoTags(list, sounds = false) {
+ const out = [], seen = new Set();
+ for (const raw of Array.isArray(list) ? list : []) {
+  let word = String(raw ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+  word = sounds ? word.replace(/^[\[(（]+|[\]）)]+$/g, '').trim() : word.replace(/^[（(]+|[）)]+$/g, '').trim();
+  if (!word || word.length > 24 || /[[\]()（）]/.test(word) || seen.has(word)) continue;
+  seen.add(word); out.push(word);
+  if (out.length >= 200) break;
+ }
+ return out;
+}
+/** MiMo's style words (句首圆括号) and inline sound tags (方括号): the saved lists when set, else the built-in ones. */
+function mimoVocab(connection) {
+ const lists = connection?.tagLists && typeof connection.tagLists === 'object' && !Array.isArray(connection.tagLists) ? connection.tagLists : null;
+ const pick = (key, fallback, sounds) => lists && Array.isArray(lists[key]) ? cleanMimoTags(lists[key], sounds) : [...fallback];
+ return { styles: pick('styles', MIMO_STYLES, false), sounds: pick('sounds', MIMO_SOUNDS, true) };
+}
+/** Tags for the reading rules: the R18 preset uses the editable lists, the normal preset the built-in everyday ones. */
+function mimoRuleVocab(connection, nsfw = false) {
+ return nsfw ? mimoVocab(connection) : { styles: [...MIMO_STYLES_NORMAL], sounds: [...MIMO_SOUNDS_NORMAL] };
+}
+/** What is kept from a tagLists patch: both lists as arrays, or null to go back to the built-in lists. */
+function normalizeTagLists(value) {
+ if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+ if (!Array.isArray(value.styles) || !Array.isArray(value.sounds)) return null;
+ return { styles: cleanMimoTags(value.styles), sounds: cleanMimoTags(value.sounds, true) };
+}
 const fishS1=model=>model==='s1';
 const elevenTagged=model=>/^eleven_v[34]/.test(model);
 // Drama 3 (https://docs.fish.audio/features/text-to-speech/drama-3.md): a direction in square brackets in plain words, in
 // any language, before the words it is for; sounds and pauses in brackets where they happen; paired tags for some words.
 const FISH_DRAMA_PAIRS=['whisper','emphasis','soft','fast','slow','stress','forceful'],FISH_DRAMA_SOUNDS=['sigh','small laugh','shaky breath','pause','gasp','sniff'];
 const fishDirected=model=>['drama-3','s3-pro','s3-pro-free'].includes(model);
-function tags(key,model){if(key==='fish'&&fishDirected(model))return [...FISH_DRAMA_SOUNDS.map(x=>'['+x+']'),...FISH_DRAMA_PAIRS.map(x=>'<'+x+'>…</'+x+'>')];return key==='doubao'?['一整句语音指令，如「用颤抖沙哑、带着哭腔的语气说」']:key==='custom'?[]:key==='mimo'?MIMO_STYLES:key==='mini'?['happy','sad','angry','fearful','disgusted','surprised','calm',...(model.startsWith('speech-2.6')?['fluent','whisper']:[])]:key==='eleven'?(elevenTagged(model)?ELEVEN_TAGS:['通过文字和标点表达情绪']):fishS1(model)?FISH_S1_EMOTIONS:[...FISH_S1_EMOTIONS,...FISH_S2_TONES,...FISH_S2_SOUNDS].map(x=>'['+x+']');}
+function tags(key,model,connection){if(key==='fish'&&fishDirected(model))return [...FISH_DRAMA_SOUNDS.map(x=>'['+x+']'),...FISH_DRAMA_PAIRS.map(x=>'<'+x+'>…</'+x+'>')];return key==='doubao'?['一整句语音指令，如「用颤抖沙哑、带着哭腔的语气说」']:key==='custom'?[]:key==='mimo'?mimoVocab(connection).styles:key==='mini'?['happy','sad','angry','fearful','disgusted','surprised','calm',...(model.startsWith('speech-2.6')?['fluent','whisper']:[])]:key==='eleven'?(elevenTagged(model)?ELEVEN_TAGS:['通过文字和标点表达情绪']):fishS1(model)?FISH_S1_EMOTIONS:[...FISH_S1_EMOTIONS,...FISH_S2_TONES,...FISH_S2_SOUNDS].map(x=>'['+x+']');}
 // What the 情绪 field of a line may say, in Chinese or English, and the MiniMax emotion it means.
 const MINI_EMOTION_WORDS={happy:['happy','joyful','excited','cheerful','delighted','开心','高兴','快乐','喜悦','兴奋','愉快','欣喜','得意','雀跃','幸福','激动'],sad:['sad','upset','depressed','sorrowful','crying','难过','伤心','悲伤','沮丧','失落','委屈','哭泣','哽咽','低落','心疼'],angry:['angry','furious','annoyed','mad','生气','愤怒','恼火','不满','暴怒','气愤','不耐烦','烦躁'],fearful:['fearful','scared','afraid','nervous','anxious','害怕','恐惧','紧张','担心','不安','惊恐','慌张','焦虑'],disgusted:['disgusted','contemptuous','disdainful','厌恶','嫌弃','恶心','鄙视','轻蔑','不屑'],surprised:['surprised','shocked','astonished','惊讶','吃惊','震惊','意外','诧异','惊喜'],calm:['calm','gentle','neutral','soft','relaxed','平静','冷静','温柔','淡然','冷淡','平淡','轻声','温和','沉稳','认真','严肃'],fluent:['fluent','流畅','生动'],whisper:['whisper','whispering','whispers','低语','耳语','悄悄','小声']};
 /** One line for the engine card: how this model reads emotion and tags. */
 function tagNote(key,model){if(key==='doubao')return '合成 2.0：台词的情绪会作为语音指令发过去，像给配音演员说戏，如「用颤抖沙哑、带着哭腔，夹杂着质问的语气说」，不会读出来；只写了一个词（如「委屈」）时插件补成「用委屈的语气说」。原文里不放标签，用标点表达停顿和情绪。1.0 不支持语音指令。';
  if(key==='custom')return '台词的情绪不会写进台词里，要用就在请求体里写 {{emotion}}（比如接口有情绪参数时）。';
- if(key==='mimo')return '台词的情绪会自动写成句首的圆括号标签，如 (开心)，中文最准；原文里还可以在任意位置插方括号的细节标签，如 [轻笑]、[叹气]。'+(mimoMode(model)==='design'?'音色设计模型：角色的「音色」一栏写音色描述。':mimoMode(model)==='clone'?'声音克隆模型：角色的「音色」一栏写克隆样本的名字。':'');
+ if(key==='mimo')return '台词的情绪会自动写成句首的圆括号标签，如 (动情)、(隐忍)，中文最准；原文里还可以在任意位置插方括号的细节标签，如 [喘息]、[气声]、[低喘]、[呻吟]。下面两组标签可以自己增删，保存后朗读规则和标签识别都会按新标签来。'+(mimoMode(model)==='design'?'音色设计模型：角色的「音色」一栏写音色描述。':mimoMode(model)==='clone'?'声音克隆模型：角色的「音色」一栏写克隆样本的名字。':'');
  if(key==='mini')return '台词里的情绪会自动对应到下面这几个（中文也行）；对应不上时由模型自己判断。'+(model.startsWith('speech-2.8')?'原文里还能插下面这些圆括号语气声。':'');
  if(key==='eleven')return elevenTagged(model)?'原文里用方括号英文标签控制语气，如 [whispers]、[sarcastic]；台词的情绪会自动放在开头。'+(['eleven_v4','eleven_v4_turbo'].includes(model)?'v4 系列仅使用稳定性和音色相似度两项设置。':''):'这个模型不读语气标签，情绪靠措辞和标点表达。';
  if(key==='fish'&&fishDirected(model))return '像给配音演员说戏：台词的情绪会自动放在开头的方括号里，可以写一整句，中文英文都行，如 [强忍着眼泪，却努力笑着]、[defensive, slightly uneasy tone]。原文里在发生的位置插声音和停顿，如 [sigh]、[pause]；只想改几个词就用成对标签包住，如 <whisper>Go on without me.</whisper>。';
@@ -225,14 +258,19 @@ function namedEmotion(value){
 function miniEmotion(model,emotion){const found=namedEmotion(emotion);return tags('mini',model).includes(found)?found:'';}
 /** Puts a line's 情绪 at the start of the text as the model's own tag, when the model reads tags and the text has none there. */
 const ENGLISH={fearful:'scared',whisper:'whispering',fluent:''};
-function emotionTag(key,model,emotion,text){let word=String(emotion||'').trim();if(key==='custom'||key==='doubao'||!word||/^\s*[[(]/.test(text))return text;
+function emotionTag(key,model,emotion,text,connection){let word=String(emotion||'').trim();if(key==='custom'||key==='doubao'||!word)return text;
+ // MiMo reads Chinese style words best: the 情绪 goes in as written. A leading [...] is an inline audio tag
+ // (e.g. [笑], [叹气]) unless it names a style, so keep the emotion tag in front of it.
+ if(key==='mimo'){
+  const lead=String(text).match(/^\s*\[([^\]]*)\]/),audioLead=!!lead&&(mimoVocab(connection).sounds.includes(lead[1].trim())||MIMO_SOUNDS_NORMAL.includes(lead[1].trim())||MIMO_INLINE_HINTS.includes(lead[1].trim()));
+  return /^\s*[（(]/.test(text)||(lead&&!audioLead)||word.length>20||/[()（）[\]]/.test(word)?text:`(${word})${text}`;
+ }
+ if(/^\s*[[(]/.test(text))return text;
  // Drama 3 takes the direction as written, in any language: a whole sentence is fine (one already in brackets keeps them).
  if(key==='fish'&&fishDirected(model)){word=word.replace(/^\[([^\]]*)\]$/,'$1').replace(/[[\]]/g,'').trim();return word&&word.length<=120?`[${word}] ${text}`:text;}
- // MiMo reads Chinese style words best: the 情绪 goes in as written.
- if(key==='mimo')return /^\s*[（]/.test(text)||word.length>20||/[()（）[\]]/.test(word)?text:`(${word})${text}`;
  // A Chinese 情绪 becomes the nearest English word, which both engines read best.
  if(!/^[a-z]/i.test(word)){const found=namedEmotion(word);word=found?ENGLISH[found]??found:'';if(!word)return text;}
  if(key==='fish'&&fishS1(model)){const w=word.toLowerCase();return FISH_S1_EMOTIONS.includes(w)||FISH_S1_TONES.includes(w)?`(${w}) ${text}`:text;}
  if(key==='fish'||key==='eleven'&&elevenTagged(model))return /^[a-z][a-z ,'-]{1,40}$/i.test(word)?`[${word.toLowerCase()}] ${text}`:text;
  return text;}
-export const TTSParameters={elevenBase,fishBase,fishOpenAI,fishNative,fishChannel,openaiSpeech,catalogs,defaults,allowed,unavailable,normalize,activeParameters,requestPreview,validate,tags,tagNote,miniEmotion,emotionTag,vocab:{FISH_DRAMA_PAIRS,FISH_DRAMA_SOUNDS,FISH_S1_EMOTIONS,FISH_S2_TONES,FISH_S2_SOUNDS,FISH_S1_TONES,FISH_S1_SOUNDS,MINI_SOUNDS,ELEVEN_TAGS,MIMO_STYLES,MIMO_SOUNDS,MIMO_VOICES},mimoMode};
+export const TTSParameters={elevenBase,fishBase,fishOpenAI,fishNative,fishChannel,openaiSpeech,catalogs,defaults,allowed,unavailable,normalize,activeParameters,requestPreview,validate,tags,tagNote,miniEmotion,emotionTag,mimoVocab,mimoRuleVocab,normalizeTagLists,vocab:{FISH_DRAMA_PAIRS,FISH_DRAMA_SOUNDS,FISH_S1_EMOTIONS,FISH_S2_TONES,FISH_S2_SOUNDS,FISH_S1_TONES,FISH_S1_SOUNDS,MINI_SOUNDS,ELEVEN_TAGS,MIMO_STYLES,MIMO_SOUNDS,MIMO_STYLES_NORMAL,MIMO_SOUNDS_NORMAL,MIMO_VOICES},mimoMode};

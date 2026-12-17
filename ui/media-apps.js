@@ -61,12 +61,13 @@ export function libraryApp(ctx) {
     } else {
       // One bar for the whole room (本地资料's and the cache's together): 收藏与资料 then the cache.
       const room = (library?.limit || 0) + (cache.limit || 0), fav = room && library ? Math.min(100, library.bytes / room * 100) : 0, used = room ? Math.min(100 - fav, cache.bytes / room * 100) : 0;
-      body = `<div class="group pad"><strong>本机音频</strong><div class="storage-meter"><i style="width:${fav}%;background:var(--pink)"></i><i style="width:${used}%;background:var(--accent)"></i></div>
+      body = `<div class="actions">${btn('clear-dialogue-cache', icon('trash') + '清除角色台词缓存', 'danger')}${btn('clear-cache', '清理全部缓存', 'secondary')}</div>`
+        + `<div class="group pad"><strong>本机音频</strong><div class="storage-meter"><i style="width:${fav}%;background:var(--pink)"></i><i style="width:${used}%;background:var(--accent)"></i></div>
           <div class="legend"><span style="--c:var(--pink)">收藏与资料 ${library ? size(library.bytes) : '无法读取'}</span><span style="--c:var(--accent)">缓存 ${cache.available ? cache.count + ' 段 · ' + size(cache.bytes) : '不可用'}</span></div></div>`
         + (shown.length
           ? `<div class="group" data-audio-list>${list.html(shown)}</div>`
           : empty('还没有音频缓存', '点聊天里的声波生成过的台词会暂存在这里。'))
-        + `<div class="actions">${btn('clear-cache', icon('trash') + '清理全部缓存', 'danger')}</div><p class="hint">收藏和缓存分开保存，清理缓存不会删掉收藏。</p>`;
+        + `<p class="hint">「清除角色台词缓存」只清角色台词，旁白音频会保留；「清理全部缓存」会把旁白也一起清掉。收藏和缓存分开保存，清理缓存不会删掉收藏。</p>`;
     }
     swipe?.dispose(); swipe = null;
     v.draw(heading('音频收藏', '', 'Voice Library') + tabs + filters + body);
@@ -104,8 +105,16 @@ export function libraryApp(ctx) {
     switch (el.dataset.action) {
       case 'tab': stopPreview(); tab = el.dataset.tab; role = ''; await render(); break;
       case 'role': role = el.dataset.role; await render(); break;
+      case 'clear-dialogue-cache':
+        if (await ctx.confirm('清除角色台词缓存？', '只清角色台词的音频缓存，旁白音频会保留；正在播放的音频会停止；收藏和其他资料不受影响。下次播放会重新生成角色语音。')) {
+          stopPreview();
+          const result = await v.busy(el, () => api.clearDialogueCache());
+          await render();
+          ctx.notify(result?.removed ? `已清除 ${result.removed} 段角色台词缓存` : '没有可清除的角色台词缓存');
+        }
+        break;
       case 'clear-cache':
-        if (await ctx.confirm('清理语音缓存？', '正在播放的音频会停止，收藏和其他资料会保留。')) { stopPreview(); await v.busy(el, () => api.clearCache()); await render(); ctx.notify('语音缓存已清理'); }
+        if (await ctx.confirm('清理全部语音缓存？', '旁白和角色台词的音频缓存都会清掉；正在播放的音频会停止，收藏和其他资料会保留。')) { stopPreview(); await v.busy(el, () => api.clearCache()); await render(); ctx.notify('语音缓存已清理'); }
         break;
     }
   });
