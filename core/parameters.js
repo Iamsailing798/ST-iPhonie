@@ -211,10 +211,6 @@ function mimoVocab(connection) {
  const pick = (key, fallback, sounds) => lists && Array.isArray(lists[key]) ? cleanMimoTags(lists[key], sounds) : [...fallback];
  return { styles: pick('styles', MIMO_STYLES, false), sounds: pick('sounds', MIMO_SOUNDS, true) };
 }
-/** Tags for the reading rules: the R18 preset uses the editable lists, the normal preset the built-in everyday ones. */
-function mimoRuleVocab(connection, nsfw = false) {
- return nsfw ? mimoVocab(connection) : { styles: [...MIMO_STYLES_NORMAL], sounds: [...MIMO_SOUNDS_NORMAL] };
-}
 /** What is kept from a tagLists patch: both lists as arrays, or null to go back to the built-in lists. */
 function normalizeTagLists(value) {
  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -273,4 +269,4 @@ function emotionTag(key,model,emotion,text,connection){let word=String(emotion||
  if(key==='fish'&&fishS1(model)){const w=word.toLowerCase();return FISH_S1_EMOTIONS.includes(w)||FISH_S1_TONES.includes(w)?`(${w}) ${text}`:text;}
  if(key==='fish'||key==='eleven'&&elevenTagged(model))return /^[a-z][a-z ,'-]{1,40}$/i.test(word)?`[${word.toLowerCase()}] ${text}`:text;
  return text;}
-export const TTSParameters={elevenBase,fishBase,fishOpenAI,fishNative,fishChannel,openaiSpeech,catalogs,defaults,allowed,unavailable,normalize,activeParameters,requestPreview,validate,tags,tagNote,miniEmotion,emotionTag,mimoVocab,mimoRuleVocab,normalizeTagLists,vocab:{FISH_DRAMA_PAIRS,FISH_DRAMA_SOUNDS,FISH_S1_EMOTIONS,FISH_S2_TONES,FISH_S2_SOUNDS,FISH_S1_TONES,FISH_S1_SOUNDS,MINI_SOUNDS,ELEVEN_TAGS,MIMO_STYLES,MIMO_SOUNDS,MIMO_STYLES_NORMAL,MIMO_SOUNDS_NORMAL,MIMO_VOICES},mimoMode};
+export const TTSParameters={elevenBase,fishBase,fishOpenAI,fishNative,fishChannel,openaiSpeech,catalogs,defaults,allowed,unavailable,normalize,activeParameters,requestPreview,validate,tags,tagNote,miniEmotion,emotionTag,mimoVocab,normalizeTagLists,vocab:{FISH_DRAMA_PAIRS,FISH_DRAMA_SOUNDS,FISH_S1_EMOTIONS,FISH_S2_TONES,FISH_S2_SOUNDS,FISH_S1_TONES,FISH_S1_SOUNDS,MINI_SOUNDS,ELEVEN_TAGS,MIMO_STYLES,MIMO_SOUNDS,MIMO_STYLES_NORMAL,MIMO_SOUNDS_NORMAL,MIMO_VOICES},mimoMode};

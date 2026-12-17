@@ -13,7 +13,7 @@ import {withRoles} from './core/routes.js';
 import {readingPlan,browserSpeech,NARRATOR} from './core/narration.js';
 import {createNoteIsland,watchMoments} from './note-island.js';
 import { TTSBackend } from './core/backend.js';
-import { modelRules, NAMESPACE } from './core/state.js';
+import { modelRules, NAMESPACE, builtinVoicePreset } from './core/state.js';
 import { DEFAULT_FORMAT, parseDialogue, renderDialogue, plainDialogue, promptPlan, isPlaceholderRole, knownFormats, dialogueProblems, escapeHTML, unwaveFramed, markDialogue, waveMarks, unmark, KEEP_REPLY } from './core/protocol.js';
 import { FloatingPlayer } from './core/floating.js';
 import { renderPictures, parsePictures, markPictures, pictureMarks, unmarkPictures, unframePictures, withoutPictures, drawPromptPlan, tavernPicture } from './core/draw.js';
@@ -148,7 +148,7 @@ function formats(){return knownFormats(settings);}
 // the lines are voiced after the reply, with the voice preset's prompt for the speakers of this chat.
 const storyFormat=()=>settings.presets.find(p=>p.id===settings.activePreset)?.format||DEFAULT_FORMAT;
 const voicePlan={wanted:()=>voiceOn()&&settings.general.voiceMode==='separate',has:text=>parsed(text).lines.length>0,format:storyFormat,
- rules:()=>{const only=speakers();return promptPlan(seen(),modelRules(seen(),only),only).map(p=>p.text).join('\n\n');},
+ rules:()=>{const only=speakers();return promptPlan(seen(),modelRules(seen(),only),only,builtinVoicePreset()).map(p=>p.text).join('\n\n');},
  strip:text=>{const {lines}=parsed(text);let out='',at=0;for(const l of lines){out+=text.slice(at,l.start)+(l.tagOnly?'':'“'+l.translation+'”');at=l.end;}return out+text.slice(at);}};
 // What a reply shows: picture tags become placeholders, sound tags small chips (left out while 音效 is off), voice lines
 // become waves (or plain lines when voice is off).
@@ -184,7 +184,7 @@ function speakers(){const ctx=context(),names=new Set(),add=n=>{if(n&&String(n).
  if(ctx.groupId){const group=ctx.groups?.find(g=>g.id===ctx.groupId);for(const member of group?.members||[])add(ctx.characters?.find(c=>c.avatar===member)?.name);}
  const recent=(ctx.chat||[]).filter(m=>m&&!m.is_system).slice(-8);for(const m of recent){if(!m.is_user)add(m.name);for(const line of parsed(m.mes||'').lines)add(line.role);}
  const text=recent.slice(-3).map(m=>m.mes||'').join('\n');for(const r of seen().routes)if(r.name&&text.includes(r.name))add(r.name);return [...names];}
-function inject(type,options,dryRun){clearPrompts();if(!active)return;const only=speakers();for(const p of [...(voiceOn()&&settings.general.voiceMode==='inline'?promptPlan(seen(),modelRules(seen(),only),only):[]),...drawPromptPlan(seen(),undefined,backend.drawCast(only)),...(chats?.bringPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(chats?.storyPlan(only)||[]),...(wardrobeHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(journalHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(generatorHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(memoryHost?.storyPlan()||[]),...(soundHost?.promptPlan()||[]),...(musicHost?.promptPlan()||[])]){context().setExtensionPrompt(p.key,p.text,p.position,p.depth,false,p.role);prompts.add(p.key);}
+function inject(type,options,dryRun){clearPrompts();if(!active)return;const only=speakers();for(const p of [...(voiceOn()&&settings.general.voiceMode==='inline'?promptPlan(seen(),modelRules(seen(),only),only,builtinVoicePreset()):[]),...drawPromptPlan(seen(),undefined,backend.drawCast(only)),...(chats?.bringPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(chats?.storyPlan(only)||[]),...(wardrobeHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(journalHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(generatorHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(memoryHost?.storyPlan()||[]),...(soundHost?.promptPlan()||[]),...(musicHost?.promptPlan()||[])]){context().setExtensionPrompt(p.key,p.text,p.position,p.depth,false,p.role);prompts.add(p.key);}
  // Last of all: the rules add to the reply and never cut it down (a card's thinking, 状态栏 and 选项 stay).
  if(prompts.size){context().setExtensionPrompt(KEEP_KEY,KEEP_REPLY,1,0,false,0);prompts.add(KEEP_KEY);}}
 const KEEP_KEY='sttts.entry.zz-keep';
@@ -843,7 +843,6 @@ function connect(source){
  return Object.freeze({...api,
   get defaultFormat(){return api.defaultFormat;},
   get defaultVoicePreset(){return api.defaultVoicePreset;},
-  get defaultVoicePresets(){return api.defaultVoicePresets;},
   get picTagFormat(){return api.picTagFormat;},
   save:(next,revision)=>{check();return api.save({...next,floating:settings.floating},revision);},
   appendChat:(id,messages,options)=>{check();return api.appendChat(id,storyClock.stamp(messages),options);},

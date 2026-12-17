@@ -800,8 +800,6 @@ export interface BackendFacade {
     readonly defaultChatPreset: Omit<ChatPreset, 'id'>;
     /** The shipped voice preset (without id), for 恢复默认. */
     readonly defaultVoicePreset: Omit<Preset, 'id'>;
-    /** All shipped voice presets (without ids): 默认双语 and the NSFW one, for 恢复默认. */
-    readonly defaultVoicePresets: readonly Omit<Preset, 'id'>[];
     /** The shipped drawing preset (without id), for 恢复默认. */
     readonly defaultDrawPreset: Omit<DrawPreset, 'id'>;
     readonly drawCatalog: { readonly models: readonly string[]; readonly modelNames: Readonly<Record<string, string>>; readonly samplers: readonly string[]; readonly schedules: readonly string[];

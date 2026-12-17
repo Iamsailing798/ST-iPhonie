@@ -2,7 +2,7 @@ import {createView, esc, btn, field, input, select, textArea, toggle, heading, h
 import {icon, glyph} from './icons.js';
 import {APPS} from './apps.js';
 import {MARK_CHOICES} from '../core/voice-fx.js';
-import {CONTRACT_PROMPT, READING_PROMPT, DEFAULT_PROMPT, DEFAULT_FORMAT, FREE_FORMAT, builtinVoiceFormat, isFreeFormat, FREE_PROMPT, FREE_CONTRACT_PROMPT} from '../core/protocol.js';
+import {CONTRACT_PROMPT, READING_PROMPT, DEFAULT_PROMPT, DEFAULT_FORMAT, FREE_FORMAT, isFreeFormat, FREE_PROMPT, FREE_CONTRACT_PROMPT, NO_PRESET} from '../core/protocol.js';
 import {saveFile} from '../download.js';
 import {promptRulesSheet} from './prompt-rules.js';
 // The voice preset's rule entries that can go back to what ships.
@@ -75,13 +75,15 @@ export function presetsApp(ctx) {
     {
       const o = ops(kind), active = o.active();
       const draw = api.getState().draw;
+      const noPreset = kind === 'tts' ? `<button class="preset-card" data-action="no-preset"${active === NO_PRESET ? ' data-active' : ''}><span class="mini-tile" style="--t1:#a9b2bf;--t2:#697382;--tac:#fff">${icon('close')}</span><span><strong>不使用任何预设</strong><small>不注入列表里的任何预设，正文改用内置默认台词规则（<tts>）</small></span>${active === NO_PRESET ? plate('使用中') : icon('next')}</button>` : '';
       body = (kind === 'draw' && !draw.enabled ? '<p class="hint">正文出图没有开启，在「设置 → 正文 → 正文出图」里打开后，使用中的绘图预设才会加进聊天请求。</p>' : '')
-        + o.list().map(p => `<button class="preset-card" data-action="edit-preset" data-kind="${kind}" data-id="${esc(p.id)}"${p.id === active ? ' data-active' : ''}>${tile(app)}<span><strong>${esc(p.name || '未命名预设')}</strong><small>${kind === 'chat' ? `读正文 ${p.context} 条 · 聊天记录 ${p.history} 条` : kind === 'draw' ? `每条回复 ${p.count} 张 · ${p.entries.length} 条规则` : `${p.entries.length} 条规则 · ${esc(positions.find(x => x[0] === p.injection.position)?.[1] || '')}${p.nsfw ? ' · NSFW 专用' : ''}`}</small></span>${p.id === active ? plate('使用中') : icon('next')}</button>`).join('')
+        + noPreset
+        + o.list().map(p => `<button class="preset-card" data-action="edit-preset" data-kind="${kind}" data-id="${esc(p.id)}"${p.id === active ? ' data-active' : ''}>${tile(app)}<span><strong>${esc(p.name || '未命名预设')}</strong><small>${kind === 'chat' ? `读正文 ${p.context} 条 · 聊天记录 ${p.history} 条` : kind === 'draw' ? `每条回复 ${p.count} 张 · ${p.entries.length} 条规则` : `${p.entries.length} 条规则 · ${esc(positions.find(x => x[0] === p.injection.position)?.[1] || '')}`}</small></span>${p.id === active ? plate('使用中') : icon('next')}</button>`).join('')
         + `<div class="actions">${btn('restore-default', icon('refresh') + '加回默认预设', 'text-button')}${help(kind === 'draw'
           ? '绘图预设是给正文模型看的出图规则：什么时候出图、标签怎么写。画师串和固定 tag 在绘图 App 的“画风”里。'
           : kind === 'chat'
           ? '聊天预设决定手机里的联系人怎么回消息、朋友圈怎么发、能看到多少剧情，以及“带进剧情”时怎么写进下一次正文。每条规则可以选用在私聊、群聊还是朋友圈。手机聊天和朋友圈单独生成，不会写进正文。'
-          : '配音预设让模型把台词写成带 TTS 标签的格式。角色配音不在预设里，切换预设不会改动角色。')}</div>`;
+          : '配音预设让模型把台词写成带 TTS 标签的格式。角色配音不在预设里，切换预设不会改动角色。选「不使用任何预设」时列表里的自定义预设都不注入，正文改用内置默认台词规则（<tts> 格式），模型照常写配音标签，声波、台词小窗和朗读都能用。')}</div>`;
     }
     v.draw(heading('预设', btn('add-menu', icon('add'), 'round-button', `aria-label="新增${label}预设"`), 'Preset · 3 类') + tabs + `<button class="list-row" data-action="system-rules">${icon('sliders')}<span><strong>系统提示词</strong><small>输出格式、附加规则与请求模板</small></span>${icon('next')}</button>` + body);
   }
@@ -303,7 +305,7 @@ export function presetsApp(ctx) {
     const used = p.id && p.id === o.active();
     const basics = chat ? ''
       : draw ? field('每条回复出图数量', input('count', p.count ?? 1, 'number', `min="1" max="${api.drawCountMax}" step="1"`), '每条回复固定出这么多张图。规则里写 {{出图数量}} 会换成这个数字；插件还会在规则最后加一段硬性要求，让张数更稳定。张数越多，出图越久。\n\n规则里写 {{出图格式}} 会换成下面这段（回复后单独配图时，还会多一行「位置」）；{{角色列表}} 会换成已登记的角色和他们的固定外貌。别的插件要排除出图内容时，请同时排除 i-img 和旧 img 出图块。\n\n' + api.picTagFormat)
-      : field('正文显示', select('voiceLayout', isFreeFormat(p.format)?'free':'paired', [['paired','译文与原文配对'],['free','自由正文 · 只渲染 tts 标签']]), '自由正文保留对白的语言和排版，英语、双语括号都可以。标签内仍写角色、情绪、朗读原文。') + field('台词格式', textArea('format', p.format, 'class="code short" rows="3"'), '配对模式：{译文}、{角色}、{情绪}、{文本} 各保留一次。自由正文模式只约定标签内的角色、情绪和文本，前面的正文不限制格式。译文供阅读，原语言供语音生成。其他插件可以同时排除 i-tts 和旧 tts 标签。\n\n这里的格式只管正文；手机里的语音消息和电话固定用默认格式，不跟着改。') + toggle('nsfw', 'NSFW 专用（全部台词都用 R18 标签）', p.nsfw === true, '打开后，这个预设给小米 MiMo 的朗读规则会让每一句台词——包括日常问候和短答——都用 R18 相关的情绪词和声音标签（用「引擎 → 小米 MiMo → 情绪与语气标签」里那组可改的词）；关闭时用平常的情绪词。');
+      : field('正文显示', select('voiceLayout', isFreeFormat(p.format)?'free':'paired', [['paired','译文与原文配对'],['free','自由正文 · 只渲染 tts 标签']]), '自由正文保留对白的语言和排版，英语、双语括号都可以。标签内仍写角色、情绪、朗读原文。') + field('台词格式', textArea('format', p.format, 'class="code short" rows="3"'), '配对模式：{译文}、{角色}、{情绪}、{文本} 各保留一次。自由正文模式只约定标签内的角色、情绪和文本，前面的正文不限制格式。译文供阅读，原语言供语音生成。其他插件可以同时排除 i-tts 和旧 tts 标签。\n\n这里的格式只管正文；手机里的语音消息和电话固定用默认格式，不跟着改。');
     const marks = p.marks || {inner: [], phone: []}, marked = (marks.inner || []).length + (marks.phone || []).length;
     const folds = chat
       ? fold('preset-read', '正文', storyModeName(p) + (p.memory?.storyKeys?.length && !['exact', 'off'].includes(modeOf(p)) ? ` · 记忆插件 ${p.memory.storyKeys.length} 项` : ''), readFields(p), '手机这边知道多少剧情。')
@@ -377,7 +379,7 @@ export function presetsApp(ctx) {
   function update(el, redraw) {
     const key = el.dataset.field, index = el.closest('[data-entry]')?.dataset.entry;
     if(key==='voiceLayout') {
-      const free=el.value==='free';current.format=builtinVoiceFormat(free?FREE_FORMAT:DEFAULT_FORMAT, api.getState().general.shortTags);
+      const free=el.value==='free';current.format=free?FREE_FORMAT:DEFAULT_FORMAT;
       const pairs=[[DEFAULT_PROMPT,FREE_PROMPT],[CONTRACT_PROMPT,FREE_CONTRACT_PROMPT]];
       for(const entry of current.entries)for(const [paired,open] of pairs)if(entry.text===(free?paired:open))entry.text=free?open:paired;
       mark();render();return;
@@ -452,6 +454,7 @@ export function presetsApp(ctx) {
     const index = Number(el.dataset.index);
     switch (el.dataset.action) {
       case 'kind': kind = el.dataset.kind; render(); break;
+      case 'no-preset': api.selectPreset(NO_PRESET); ctx.notify('已关闭配音预设：改用内置默认台词规则，配音照常可用'); render(); break;
       // ＋: a new preset, or one from a file (a label holds the file input, so phones open the picker on the tap).
       case 'add-menu': {
         const label = KINDS.find(k => k[0] === kind)[1];
@@ -470,19 +473,12 @@ export function presetsApp(ctx) {
       case 'edit-preset': edit(el.dataset.kind || 'tts', el.dataset.id); break;
       // Adds the shipped preset again, for when it was deleted or edited beyond repair. Nothing else changes.
       case 'restore-default': {
-        const o = ops(kind), list = o.list(), names = list.map(p => p.name);
-        // 配音 has two shipped presets (默认双语 and NSFW 专用): only the missing ones come back.
-        const bases = (kind === 'tts' && api.defaultVoicePresets?.length ? api.defaultVoicePresets.map(p => structuredClone(p)) : [shipped(kind)])
-          .filter(base => kind !== 'tts' || (base.nsfw ? !list.some(p => p.nsfw === true) : !list.some(p => p.id === 'default')));
-        const added = [];
-        for (const base of bases) {
-          let name = base.name, n = 2;
-          while (names.includes(name)) name = `${base.name}（${n++}）`;
-          names.push(name);
-          added.push(o.save({...base, name}).name);
-        }
-        if (added.length) { ctx.notify(`已添加预设「${added.join('」「')}」`); render(); }
-        else ctx.notify('默认预设都还在，没有要加回的');
+        const names = ops(kind).list().map(p => p.name), base = shipped(kind);
+        let name = base.name, n = 2;
+        while (names.includes(name)) name = `${base.name}（${n++}）`;
+        const saved = ops(kind).save({...base, name});
+        ctx.notify(`已添加默认预设「${saved.name}」`);
+        render();
         break;
       }
       case 'save-preset': save(); break;

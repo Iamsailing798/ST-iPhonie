@@ -1,6 +1,4 @@
 export const DEFAULT_PROMPT = "正常续写正文与叙事，不要改变角色人设或写作风格。\n每一次角色真正说出口的台词，都必须完整写成 {{格式}}，不得留下没有语音标签的对白。标签前的译文是完整、自然的中文；标签内的文本是同一句台词的完整原语言版本，逐句对应、语义与信息完全一致，不概括、不漏译、不额外扩写。\n角色、情绪、译文和文本都必须填写实际内容。台词语言遵循：{{语言}}。旁白、动作、环境和心理描写继续写成普通正文。\n不要解释规则或输出代码块，不为未说出口的内容生成语音标签。";
-// The NSFW preset's own entry: every spoken line (ordinary ones included) uses the R18 tag vocabulary of the reading rules.
-export const NSFW_PROMPT = "【全台词配音 · NSFW 专用预设】\n本预设下，正文里每一次角色真正说出口的台词——问候、短答、感叹、打断、连续发言、日常闲聊——都必须完整写成 {{格式}}，不得留下没有语音标签的对白，不能只给亲密场景的台词配音。\n情绪字段一律使用 R18 相关的情绪/语气词（按朗读规则里列出的词选，可叠加多个），不要使用普通日常情绪词；亲密场景可以在呼吸、停顿、尾音和声音变化处多插方括号声音标签。\n旁白、动作、环境和心理描写继续写成普通正文，台词语言遵循：{{语言}}。";
 export const isPlaceholderRole=name=>/^(?:\{\{?\s*(?:角色|角色名|名字|姓名|名称|人物|人物名|对象|role|speaker|char|name)\s*\}?\}|名字|角色名|姓名|人物名|未配置角色)$/iu.test(String(name||'').trim());
 // Plain paired tags (no attributes), so other plugins that exclude <tag></tag> blocks can drop the voice text.
 export const DEFAULT_FORMAT = '“{译文}”<tts>{角色}|{情绪}|{文本}</tts>';
@@ -16,6 +14,8 @@ export const FREE_PROMPT='正常续写正文与叙事，不改变角色人设和
 export const FREE_CONTRACT_PROMPT='【自由正文配音】正文显示与配音标签分开：保留正文原来的语言、引号、翻译括号与排版，不为插件强制改成中文。每段发言之后附一个 {{格式}}，角色、情绪和朗读原文完整填写，内容与对应的发言一致。换说话者另起标签。台词外的叙述继续照常输出，不写进 tts 标签。不要在朗读原文里重复显示用的译文。';
 // Earlier default; replies written with it keep their waves.
 export const LEGACY_FORMATS = Object.freeze(['“{译文}”<tts role="{角色}" emotion="{情绪}">{文本}</tts>']);
+// activePreset value when no voice preset is used: no preset prompt is injected into story requests.
+export const NO_PRESET = '__none__';
 /** Formats tried when reading a reply: the active preset first, then the other presets, then the built-in ones. */
 export function knownFormats(settings){const p=settings.presets.find(p=>p.id===settings.activePreset);return [...new Set([p?.format,...settings.presets.map(p=>p.format),DEFAULT_FORMAT,...LEGACY_FORMATS].filter(Boolean))];}
 const fields=['译文','角色','情绪','文本'];
@@ -149,7 +149,7 @@ export function fillContract(text,format){const half='今天天气真不错',who
  return String(text).replaceAll('{{格式}}',format).replaceAll('{{错误示例}}',formatExample(format,{译文:half,角色:'小林',情绪:'开心',文本:'我们出去约会吧，那一定很棒！'})).replaceAll('{{正确示例}}',formatExample(format,{译文:whole,角色:'小林',情绪:'开心',文本:whole}));}
 export function dialogueContract(format,template=CONTRACT_PROMPT){return fillContract(template,format);}
 /** Prompt entries for the story request. only: names of this chat's speakers; the language line lists just them. */
-export function promptPlan(settings,rules,only=null){const p=settings.presets.find(p=>p.id===settings.activePreset);if(!p)return [];validatePreset(p);const named=(()=>{const all=settings.routes.filter(r=>!isPlaceholderRole(r.name));if(!Array.isArray(only))return all;const wanted=new Set(only.map(n=>String(n).trim()));return all.filter(r=>wanted.has(r.name));})();const language='默认台词语言：'+settings.general.defaultLanguage+(named.length?'；'+named.map(r=>`${r.name}：${r.language||settings.general.defaultLanguage}`).join('；'):'');const entries=p.entries.filter(e=>e.enabled&&e.text.trim())
+export function promptPlan(settings,rules,only=null,fallback=null){const p=settings.presets.find(p=>p.id===settings.activePreset)||(settings.activePreset===NO_PRESET?fallback:null);if(!p)return [];validatePreset(p);const named=(()=>{const all=settings.routes.filter(r=>!isPlaceholderRole(r.name));if(!Array.isArray(only))return all;const wanted=new Set(only.map(n=>String(n).trim()));return all.filter(r=>wanted.has(r.name));})();const language='默认台词语言：'+settings.general.defaultLanguage+(named.length?'；'+named.map(r=>`${r.name}：${r.language||settings.general.defaultLanguage}`).join('；'):'');const entries=p.entries.filter(e=>e.enabled&&e.text.trim())
 // The rules are entries of their own (朗读规则, 对白输出硬性规则) since 0.7.58; a preset without them (made elsewhere and not
 // opened since) still gets them after its first entry, as before.
 const own=p.entries.some(e=>e.id==='contract'||e.id==='reading'||/\{\{朗读规则\}\}/.test(e.text));const plan=entries.map((e,index)=>{const i=e.injection||p.injection;return {key:'sttts.entry.'+String(index).padStart(4,'0'),text:fillContract(e.text.replaceAll('{{朗读规则}}',rules),p.format).replaceAll('{{语言}}',language),position:{in_chat:1,in_prompt:0,before_prompt:2}[i.position],depth:i.position==='in_chat'?i.depth:0,role:i.position==='in_chat'?{system:0,user:1,assistant:2}[i.role]:0};});const tail=plan[0];if(tail&&!own)tail.text+='\n\n'+rules+'\n\n'+dialogueContract(p.format);return plan;}

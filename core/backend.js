@@ -43,13 +43,13 @@ import { WALLET_LIMITS, PREMIUM, DECOR_KINDS, LEDGER_KINDS, premiumOf, decorKey,
 import { gptModels, DRAW_ENGINES, DRAW_ENGINE_NAMES, GPT_IMAGE_MODELS, GPT_QUALITIES, GPT_MAX_REFS, gptBase, gptSize, gptPrompt, gptGenerate, comfyUrl, comfySize, comfyPrompt, comfyValues, fillWorkflow, comfyGenerate, comfyCatalog, comfyLoras, comfyClips, comfyProgress, defaultWorkflow, tavernWorkflows, tavernWorkflow, orientationOf, DEFAULT_COMFY_WORKFLOW, COMFY_PARAM_KEYS } from './image-engines.js';
 import {activeLoraWorkflow} from './comfy-loras.js';
 import {keepOneOutput, switchNodesOff} from './comfy-graph.js';
-import { normalizeSettings, validateSettings, modelRules, freshState } from './state.js';
+import { normalizeSettings, validateSettings, modelRules, freshState, builtinVoicePreset } from './state.js';
 import { normalizeRoute, switchRouteEngine, removeRoute, withRoles, findRoute, cleanAliases, rolesSeen, ownKeyFor, roleStore } from './routes.js';
 import { cleanAddress, reachService, explainReach, detectService, scanTargets, findVoiceList, voiceIsName, API_PROBES } from './custom-detect.js';
 import { CUSTOM_DEFAULT, CUSTOM_SETS_MAX, officialSpeechService } from './custom-voice.js';
 import { arrangeRows, tidyGroups } from './layers.js';
 import { fetchWebHtml, fetchWebAsset, fetchVideoTranscript, parseWebDocument, searchWeb } from './web-client.js';
-import { DEFAULT_PROMPT, DEFAULT_FORMAT, builtinVoiceFormat, promptPlan, validatePreset, parseDialogue, isPlaceholderRole, knownFormats } from './protocol.js';
+import { DEFAULT_PROMPT, DEFAULT_FORMAT, NO_PRESET, promptPlan, validatePreset, parseDialogue, isPlaceholderRole, knownFormats } from './protocol.js';
 import { normalizeMarks, withMarks } from './voice-fx.js';
 import { TTSParameters, FISH_API, tauriTavern } from './parameters.js';
 import { KeyStore, KEY_ENGINES, keyTail, keyFingerprint, validateKey, parseTextKeys, joinTextKeys } from './keys.js';
@@ -747,7 +747,6 @@ export class TTSBackend {
         if ('shortTags' in patch) {
             if (typeof patch.shortTags !== 'boolean') throw Error('标签格式无效');
             next.general.shortTags = patch.shortTags;
-            for (const preset of next.presets) preset.format = builtinVoiceFormat(preset.format, patch.shortTags);
         }
         if ('voiceMode' in patch) {
             if (!['inline', 'separate', 'manual'].includes(patch.voiceMode)) throw Error('配音方式无效');
@@ -954,13 +953,13 @@ export class TTSBackend {
     }
     selectPreset(id) {
         const next = this.getState();
-        if (!next.presets.some(preset => preset.id === id)) throw Error('预设不存在');
+        if (id !== NO_PRESET && !next.presets.some(preset => preset.id === id)) throw Error('预设不存在');
         next.activePreset = id;
         return this.save(next);
     }
     previewPrompt(preset) {
         const state = preset ? { ...this.seen, activePreset: preset.id, presets: [clone(preset)] } : this.seen;
-        return promptPlan(state, modelRules(state)).map(entry => entry.text).join('\n\n');
+        return promptPlan(state, modelRules(state), null, builtinVoicePreset()).map(entry => entry.text).join('\n\n');
     }
     parse(text) {
         // 心声 and 电话 written the story's own way (*…* and the like, as the 配音预设 says) play as such.
@@ -2738,7 +2737,7 @@ export class TTSBackend {
     // ---------- Chat ----------
     // Voice messages and calls on the phone are read by the plugin and shown as bubbles, never as text: they keep the built-in
     // format, whatever the 配音预设 asks of the story (a format made for a beautified card has no place in a chat bubble).
-    voiceFormat() { return builtinVoiceFormat(DEFAULT_FORMAT,this.settings.general.shortTags); }
+    voiceFormat() { return DEFAULT_FORMAT; }
     saveChatPreset(value) {
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('聊天预设格式无效');
         const next = this.getState(), preset = validateChatPreset(normalizeChatPreset({ ...clone(value), id: value.id || crypto.randomUUID() }));
@@ -5091,7 +5090,7 @@ export class TTSBackend {
             saveConnection: (engine, patch) => this.saveConnection(engine, patch),
             savePreset: preset => this.savePreset(preset), deletePreset: id => this.deletePreset(id), selectPreset: id => this.selectPreset(id),
             validatePreset: preset => { try { validatePreset(preset); return ''; } catch (error) { return message(error); } },
-            previewPrompt: preset => this.previewPrompt(preset), promptPlan: () => clone(promptPlan(this.seen, modelRules(this.seen))), rolesHere: () => clone(this.seen.routes), parse: text => this.parse(text),
+            previewPrompt: preset => this.previewPrompt(preset), promptPlan: () => clone(promptPlan(this.seen, modelRules(this.seen), null, builtinVoicePreset())), rolesHere: () => clone(this.seen.routes), parse: text => this.parse(text),
             voiceBalance: (engine, refresh) => this.voiceBalance(engine, refresh), keyStatus: engine => this.keyStatus(engine), keyHint: engine => this.keyHint(engine), keyPool: engine => this.keyPool(engine), keyList: engine => this.keyList(engine), keyNote: (engine, selector) => this.keyNote(engine, selector), setKeyNote: (engine, note, selector) => this.setKeyNote(engine, note, selector), addKeys: (engine, value) => this.addKeys(engine, value), removeKey: (engine, index) => this.removeKey(engine, index), useKey: (engine, index) => this.useKey(engine, index), setKey: (engine, key) => this.setKey(engine, key), clearKey: engine => this.clearKey(engine),
             setStyleCover: (id, blob) => this.setStyleCover(String(id), blob), clearStyleCover: id => this.clearStyleCover(String(id)),
             setRoleRef: (id, blob) => this.setRoleRef(String(id), blob), clearRoleRef: id => this.clearRoleRef(String(id)),
@@ -5252,11 +5251,10 @@ export class TTSBackend {
             voiceCacheStats: lines => this.voiceCacheStats(clone(lines || [])),
         };
         const settings = () => this.settings;
-        return Object.freeze({ apiVersion: BACKEND_API_VERSION, defaultPrompt: DEFAULT_PROMPT, get defaultFormat() { return builtinVoiceFormat(DEFAULT_FORMAT,settings().general.shortTags); },
+        return Object.freeze({ apiVersion: BACKEND_API_VERSION, defaultPrompt: DEFAULT_PROMPT, get defaultFormat() { return DEFAULT_FORMAT; },
             get picTagFormat() { return settings().general.shortTags ? PIC_TAG_FORMAT.replaceAll('img>', 'i-img>') : PIC_TAG_FORMAT; }, defaultDrawRule: DEFAULT_DRAW_RULE, drawCountMax: DRAW_COUNT_MAX, defaultChatPreset: Object.freeze((({ id, ...rest }) => rest)(defaultChat().presets[0])),
             // The shipped presets of each kind, without ids: for 恢复默认 in the preset app.
-            get defaultVoicePresets() { const format = this.defaultFormat; return Object.freeze(freshState().presets.map(({id, ...preset}) => Object.freeze({...preset, format}))); },
-            get defaultVoicePreset() { return this.defaultVoicePresets[0]; }, defaultDrawPreset: Object.freeze((({ id, ...rest }) => rest)(defaultDraw().presets[0])),
+            get defaultVoicePreset() { const {id, ...preset} = freshState().presets[0]; preset.format = this.defaultFormat; return Object.freeze(preset); }, defaultDrawPreset: Object.freeze((({ id, ...rest }) => rest)(defaultDraw().presets[0])),
             drawCatalog: Object.freeze({ models: NAI_MODELS, modelNames: NAI_MODEL_NAMES, samplers: NAI_SAMPLERS, schedules: NAI_SCHEDULES, engines: DRAW_ENGINES, engineNames: DRAW_ENGINE_NAMES, gptModels: GPT_IMAGE_MODELS, gptQualities: GPT_QUALITIES, comfyWorkflow: DEFAULT_COMFY_WORKFLOW }),
             phoneCatalog: Object.freeze({ apps: PHONE_APPS, wallpapers: PHONE_WALLPAPERS, glyphs: PHONE_GLYPHS, skins: PHONE_SKINS }),
             ...Object.fromEntries(Object.entries(methods).map(([name, fn]) => [name, (...args) => { if(name==='reportDiagnostic'&&this.closed)return; this.assertOpen(); const failed = error => { if (!['reportDiagnostic','getRequestLogs','clearRequestLogs'].includes(name)) this.reportDiagnostic('小手机操作', {operation: name, message: error?.message || String(error), stack: error?.stack}, error?.name === 'AbortError'||error?.operation==='subscription' ? 'warn' : 'error'); throw error; }; try { const result = fn(...args); return result?.catch ? result.catch(failed) : result; } catch (error) { return failed(error); } }])),
