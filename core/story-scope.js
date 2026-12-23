@@ -92,7 +92,10 @@ export function skippedRanges(raw, skip = NARRATION_SKIP, body = NARRATION_BODY)
       continue;
     }
     if (tag.includes('…')) { const [open, close] = tag.split('…').map(escapeRe); add(new RegExp(`${open}[\\s\\S]*?(?:${close}|$)`, 'gi')); continue; }
-    const t = escapeRe(tag); add(new RegExp(`<${t}(?=[\\s>/])[^>]*>[\\s\\S]*?(?:<\\/${t}\\s*>|$)`, 'gi'));
+    const t = escapeRe(tag);
+    // A self-closed tag (<StatusPlaceHolderImpl/>, <details/>) holds nothing: only the tag itself is skipped, not the
+    // rest of the reply after it (a voice tag 结尾自动追加 adds comes after it, and must still be read).
+    add(new RegExp(`<${t}(?=[\\s>/])[^>]*\\/>|<${t}(?=[\\s>/])[^>]*>[\\s\\S]*?(?:<\\/${t}\\s*>|$)`, 'gi'));
   }
   // From the start: the part that opens first (the longer one when two open together), then on from its end.
   const out = [], ahead = finds.map(() => undefined);

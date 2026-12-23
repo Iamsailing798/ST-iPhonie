@@ -13,7 +13,7 @@ import {withRoles} from './core/routes.js';
 import {readingPlan,browserSpeech,NARRATOR} from './core/narration.js';
 import {createNoteIsland,watchMoments} from './note-island.js';
 import { TTSBackend } from './core/backend.js';
-import { modelRules, NAMESPACE, builtinVoicePreset } from './core/state.js';
+import { modelRules, NAMESPACE } from './core/state.js';
 import { DEFAULT_FORMAT, parseDialogue, renderDialogue, plainDialogue, promptPlan, isPlaceholderRole, knownFormats, dialogueProblems, escapeHTML, unwaveFramed, markDialogue, waveMarks, unmark, KEEP_REPLY } from './core/protocol.js';
 import { FloatingPlayer } from './core/floating.js';
 import { renderPictures, parsePictures, markPictures, pictureMarks, unmarkPictures, unframePictures, withoutPictures, drawPromptPlan, tavernPicture } from './core/draw.js';
@@ -148,7 +148,7 @@ function formats(){return knownFormats(settings);}
 // the lines are voiced after the reply, with the voice preset's prompt for the speakers of this chat.
 const storyFormat=()=>settings.presets.find(p=>p.id===settings.activePreset)?.format||DEFAULT_FORMAT;
 const voicePlan={wanted:()=>voiceOn()&&settings.general.voiceMode==='separate',has:text=>parsed(text).lines.length>0,format:storyFormat,
- rules:()=>{const only=speakers();return promptPlan(seen(),modelRules(seen(),only),only,builtinVoicePreset()).map(p=>p.text).join('\n\n');},
+ rules:()=>{const only=speakers();return promptPlan(seen(),modelRules(seen(),only),only).map(p=>p.text).join('\n\n');},
  strip:text=>{const {lines}=parsed(text);let out='',at=0;for(const l of lines){out+=text.slice(at,l.start)+(l.tagOnly?'':'“'+l.translation+'”');at=l.end;}return out+text.slice(at);}};
 // What a reply shows: picture tags become placeholders, sound tags small chips (left out while 音效 is off), voice lines
 // become waves (or plain lines when voice is off).
@@ -184,14 +184,14 @@ function speakers(){const ctx=context(),names=new Set(),add=n=>{if(n&&String(n).
  if(ctx.groupId){const group=ctx.groups?.find(g=>g.id===ctx.groupId);for(const member of group?.members||[])add(ctx.characters?.find(c=>c.avatar===member)?.name);}
  const recent=(ctx.chat||[]).filter(m=>m&&!m.is_system).slice(-8);for(const m of recent){if(!m.is_user)add(m.name);for(const line of parsed(m.mes||'').lines)add(line.role);}
  const text=recent.slice(-3).map(m=>m.mes||'').join('\n');for(const r of seen().routes)if(r.name&&text.includes(r.name))add(r.name);return [...names];}
-function inject(type,options,dryRun){clearPrompts();if(!active)return;const only=speakers();for(const p of [...(voiceOn()&&settings.general.voiceMode==='inline'?promptPlan(seen(),modelRules(seen(),only),only,builtinVoicePreset()):[]),...drawPromptPlan(seen(),undefined,backend.drawCast(only)),...(chats?.bringPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(chats?.storyPlan(only)||[]),...(wardrobeHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(journalHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(generatorHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(memoryHost?.storyPlan()||[]),...(soundHost?.promptPlan()||[]),...(musicHost?.promptPlan()||[])]){context().setExtensionPrompt(p.key,p.text,p.position,p.depth,false,p.role);prompts.add(p.key);}
+function inject(type,options,dryRun){clearPrompts();if(!active)return;const only=speakers();for(const p of [...(voiceOn()&&settings.general.voiceMode==='inline'?promptPlan(seen(),modelRules(seen(),only),only):[]),...drawPromptPlan(seen(),undefined,backend.drawCast(only)),...(chats?.bringPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(chats?.storyPlan(only)||[]),...(wardrobeHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(journalHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(generatorHost?.storyPlan(typeof type==='string'?type:'',dryRun===true)||[]),...(memoryHost?.storyPlan()||[]),...(soundHost?.promptPlan()||[]),...(musicHost?.promptPlan()||[])]){context().setExtensionPrompt(p.key,p.text,p.position,p.depth,false,p.role);prompts.add(p.key);}
  // Last of all: the rules add to the reply and never cut it down (a card's thinking, 状态栏 and 选项 stay).
  if(prompts.size){context().setExtensionPrompt(KEEP_KEY,KEEP_REPLY,1,0,false,0);prompts.add(KEEP_KEY);}}
 const KEEP_KEY='sttts.entry.zz-keep';
 function persist(next){return backend.save(next);}
 const voiceOn=()=>settings?.general?.voiceEnabled!==false;
 const storyWavesOn=()=>voiceOn()&&settings?.general?.hideStoryWaves!==true;
-function storeSettings(next){cachedRoutesRef=null;const voiced=voiceOn(),waves=storyWavesOn(),sounded=soundsOn(),compatGal=settings?.draw?.compatGallery===true,oldFormats=formats().join('\n'),reading=settings?.narration?.enabled===true;settings=next;const autoReadBox=document.querySelector('#sttts-auto-read'),chimeBox=document.querySelector('#sttts-completion-chime'),resumeBox=document.querySelector('#sttts-click-resume'),useCacheBox=document.querySelector('#sttts-use-cache');if(autoReadBox)autoReadBox.checked=next.general?.autoRead!==false;if(chimeBox)chimeBox.checked=next.general?.completionChime!==false;if(resumeBox)resumeBox.checked=next.general?.clickResume!==false;if(useCacheBox)useCacheBox.checked=next.general?.useCache!==false;const prefetchSel=document.querySelector('#sttts-prefetch-ahead');if(prefetchSel){const value=Number.isInteger(next.general?.prefetchAhead)&&next.general.prefetchAhead>=0&&next.general.prefetchAhead<=4?next.general.prefetchAhead:2;prefetchSel.value=String(value);}syncPanelTheme();if(reading&&next.narration?.enabled!==true)player?.dropNarration();context().extensionSettings[NAMESPACE]=structuredClone(next);context().saveSettingsDebounced();if(active){memoryHost?.refreshStory();inject();syncFloating();vnHost?.refresh();if(voiced!==voiceOn()){player.stop();rerender();}else if(waves!==storyWavesOn()||sounded!==soundsOn()||compatGal!==(next?.draw?.compatGallery===true)||oldFormats!==formats().join('\n'))rerender();else scheduleRender();}}
+function storeSettings(next){cachedRoutesRef=null;const voiced=voiceOn(),waves=storyWavesOn(),sounded=soundsOn(),compatGal=settings?.draw?.compatGallery===true,oldFormats=formats().join('\n'),reading=settings?.narration?.enabled===true;settings=next;const autoReadBox=document.querySelector('#sttts-auto-read'),chimeBox=document.querySelector('#sttts-completion-chime'),resumeBox=document.querySelector('#sttts-click-resume'),useCacheBox=document.querySelector('#sttts-use-cache'),appendTailBox=document.querySelector('#sttts-append-tail'),appendTailInput=document.querySelector('#sttts-append-tail-text');if(autoReadBox)autoReadBox.checked=next.general?.autoRead!==false;if(chimeBox)chimeBox.checked=next.general?.completionChime!==false;if(resumeBox)resumeBox.checked=next.general?.clickResume!==false;if(useCacheBox)useCacheBox.checked=next.general?.useCache!==false;if(appendTailBox)appendTailBox.checked=next.general?.appendTailEnabled===true;if(appendTailInput&&document.activeElement!==appendTailInput)appendTailInput.value=String(next.general?.appendTailText??'');const prefetchSel=document.querySelector('#sttts-prefetch-ahead');if(prefetchSel){const value=Number.isInteger(next.general?.prefetchAhead)&&next.general.prefetchAhead>=0&&next.general.prefetchAhead<=16?next.general.prefetchAhead:2;prefetchSel.value=String(value);}syncPanelTheme();if(reading&&next.narration?.enabled!==true)player?.dropNarration();context().extensionSettings[NAMESPACE]=structuredClone(next);context().saveSettingsDebounced();if(active){memoryHost?.refreshStory();inject();syncFloating();vnHost?.refresh();if(voiced!==voiceOn()){player.stop();rerender();}else if(waves!==storyWavesOn()||sounded!==soundsOn()||compatGal!==(next?.draw?.compatGallery===true)||oldFormats!==formats().join('\n'))rerender();else scheduleRender();}}
 // Hidden floors (/hide) are still the story: their waves play, and they can be voiced again.
 function currentMessage(id){const ctx=context(),message=ctx.chat[id];if(!storyReply(message))return null;return {message,chat:ctx.getCurrentChatId?.()??ctx.chatId,id,raw:message.mes,swipe:message.swipe_id};}
 // The same lines as when the reply was taken: another plugin writing into it around them (柏宝绘 adding its
@@ -309,12 +309,32 @@ async function afterStoryReply(id) {
  } catch(error) { if(error?.name!=='AbortError') notice(error.message); }
  if(!same()) return;
  receivedReplies.set(context().chat[id],entry);
+ try { await appendReplyTail(id); } catch(error) { if(owner.reportDiagnostic)owner.reportDiagnostic('结尾追加',error,'warn'); else notice(error.message); }
+ if(!same()) return;
  maybeAutoReadReply(id);
  await chats?.storyReplied(id).catch(error=>owner.reportDiagnostic?.('正文手机接收',error,'warn'));
  if(!same()) return;
  if(canDraw()) host?.autoPictures(id,canDraw).catch(e=>notice(e.message));momentsHost?.storyReplied();appsHost?.storyReplied(id).catch(()=>{});
 }
 let floorVoiceJob = null, interruptedReply = null;
+// 结尾自动追加：新回复写完后，把顶部开关旁输入的内容原样写到楼层末尾（可写 <tts> 标签），保存并重绘。
+async function appendReplyTail(id) {
+ if(settings.general?.appendTailEnabled!==true)return false;
+ const text=String(settings.general?.appendTailText??'').trim();
+ if(!text)return false;
+ const ctx=context(), message=ctx?.chat?.[id];
+ if(!message||!storyReply(message))return false;
+ const raw=String(message.mes??'');
+ if(!raw.trim()||raw.trimEnd().endsWith(text))return false;
+ const next=raw+(raw.endsWith('\n')?'':'\n')+text;
+ const swipes=Array.isArray(message.swipes)?message.swipes:null, swipe=message.swipe_id, hadSwipe=!!swipes&&Number.isInteger(swipe)&&swipes[swipe]!=null;
+ message.mes=next;
+ if(hadSwipe)swipes[swipe]=next;
+ try { const save=ctx.saveChat||ctx.saveChatDebounced; if(save)await save.call(ctx); }
+ catch(error) { if(message.mes===next)message.mes=raw; if(hadSwipe&&swipes[swipe]===next)swipes[swipe]=raw; throw error; }
+ scheduleRender([id]);
+ return true;
+}
 function interruptedAt(id) {
  if (interruptedReply && !unchanged(interruptedReply.snap)) interruptedReply = null;
  return interruptedReply?.snap.id === id ? interruptedReply : null;
@@ -1076,19 +1096,23 @@ const keyUnlock=()=>{if(active)soundHost?.unlock();};
 function mountEntry(){
  const mount=document.querySelector('#extensions_settings');if(!mount)return;
  const entry=document.createElement('div');entry.id='sttts-extension-entry';
- entry.innerHTML='<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" id="sttts-entry-header" tabindex="0"><b>ST-iPhonie</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><div class="sttts-entry-controls"><button type="button" id="sttts-all" class="menu_button">整条播放</button><button type="button" id="sttts-toggle" class="menu_button" disabled>暂停</button><button type="button" id="sttts-stop" class="menu_button" disabled>停止</button></div><span class="sttts-status" role="status">等待播放</span><div class="sttts-entry-toggles"><label class="checkbox_label" title="新回复写完后自动整楼朗读；开启「整篇朗读」时连旁白一起读"><input type="checkbox" id="sttts-auto-read"><span>新回复自动朗读</span></label><label class="checkbox_label" title="任何整楼播放自然结束后响一声提示音"><input type="checkbox" id="sttts-completion-chime"><span>整楼播完提示音</span></label><label class="checkbox_label" title="开启且打开「整篇朗读」时，点击某句台词会从这句继续读到本层结束；整篇朗读关着时仍然只读这一句"><input type="checkbox" id="sttts-click-resume"><span>点击台词续读</span></label><label class="sttts-entry-prefetch" title="整楼播放/自动朗读时提前合成后面几段语音（仅配音引擎生效）；越大越流畅但并发请求越多"><span>提前准备</span><select id="sttts-prefetch-ahead"><option value="0">关闭</option><option value="1">1 段</option><option value="2">2 段</option><option value="3">3 段</option><option value="4">4 段</option></select></label><label class="checkbox_label" title="开启时优先播放已缓存的语音；关闭后每次朗读都会重新生成语音，不读取缓存"><input type="checkbox" id="sttts-use-cache"><span>朗读使用缓存</span></label></div><button type="button" id="sttts-open" class="menu_button">打开小手机</button></div></div>';
+ entry.innerHTML='<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header" id="sttts-entry-header" tabindex="0"><b>ST-iPhonie</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div><div class="inline-drawer-content"><div class="sttts-entry-controls"><button type="button" id="sttts-all" class="menu_button">整条播放</button><button type="button" id="sttts-toggle" class="menu_button" disabled>暂停</button><button type="button" id="sttts-stop" class="menu_button" disabled>停止</button></div><span class="sttts-status" role="status">等待播放</span><div class="sttts-entry-toggles"><label class="checkbox_label" title="新回复写完后自动整楼朗读；开启「整篇朗读」时连旁白一起读"><input type="checkbox" id="sttts-auto-read"><span>新回复自动朗读</span></label><label class="checkbox_label" title="任何整楼播放自然结束后响一声提示音"><input type="checkbox" id="sttts-completion-chime"><span>整楼播完提示音</span></label><label class="checkbox_label" title="开启且打开「整篇朗读」时，点击某句台词会从这句继续读到本层结束；整篇朗读关着时仍然只读这一句"><input type="checkbox" id="sttts-click-resume"><span>点击台词续读</span></label><label class="sttts-entry-prefetch" title="整楼播放/自动朗读时最多同时生成几段语音（仅配音引擎生效）：填几就同时请求几段，一段生成完马上接着生成下一段，直到整楼都生成完；0 = 关闭提前生成"><span>并发生成</span><input type="number" id="sttts-prefetch-ahead" min="0" max="16" step="1" value="2"></label><label class="checkbox_label" title="开启时优先播放已缓存的语音；关闭后每次朗读都会重新生成语音，不读取缓存"><input type="checkbox" id="sttts-use-cache"><span>朗读使用缓存</span></label><label class="checkbox_label" title="新回复写完后，把右边输入框里的内容原样追加到楼层末尾（可写 &lt;tts&gt; 标签或任意文字），保存并重绘后照常识别朗读"><input type="checkbox" id="sttts-append-tail"><span>结尾自动追加</span></label><input type="text" id="sttts-append-tail-text" class="sttts-entry-tail-text" placeholder="&lt;tts&gt;旁白|娇喘|(娇喘)嗯&lt;/tts&gt;" title="开启「结尾自动追加」后，新回复写完后会把这里填的内容原样写到楼层末尾"></div><button type="button" id="sttts-open" class="menu_button">打开小手机</button></div></div>';
  entry.querySelector('#sttts-all').addEventListener('click',playSelected);
  entry.querySelector('#sttts-toggle').addEventListener('click',()=>player.toggle());
  entry.querySelector('#sttts-stop').addEventListener('click',()=>player.stop());
  entry.querySelector('#sttts-open').addEventListener('click',()=>openPanel());
- const autoRead=entry.querySelector('#sttts-auto-read'),chime=entry.querySelector('#sttts-completion-chime'),clickResume=entry.querySelector('#sttts-click-resume'),prefetch=entry.querySelector('#sttts-prefetch-ahead'),useCache=entry.querySelector('#sttts-use-cache');
- const syncToggles=()=>{autoRead.checked=settings.general?.autoRead!==false;chime.checked=settings.general?.completionChime!==false;clickResume.checked=settings.general?.clickResume!==false;useCache.checked=settings.general?.useCache!==false;prefetch.value=String(Number.isInteger(settings.general?.prefetchAhead)&&settings.general.prefetchAhead>=0&&settings.general.prefetchAhead<=4?settings.general.prefetchAhead:2);};
+ const autoRead=entry.querySelector('#sttts-auto-read'),chime=entry.querySelector('#sttts-completion-chime'),clickResume=entry.querySelector('#sttts-click-resume'),prefetch=entry.querySelector('#sttts-prefetch-ahead'),useCache=entry.querySelector('#sttts-use-cache'),appendTail=entry.querySelector('#sttts-append-tail'),appendTailText=entry.querySelector('#sttts-append-tail-text');
+ const syncToggles=()=>{autoRead.checked=settings.general?.autoRead!==false;chime.checked=settings.general?.completionChime!==false;clickResume.checked=settings.general?.clickResume!==false;useCache.checked=settings.general?.useCache!==false;appendTail.checked=settings.general?.appendTailEnabled===true;appendTailText.value=String(settings.general?.appendTailText??'');prefetch.value=String(Number.isInteger(settings.general?.prefetchAhead)&&settings.general.prefetchAhead>=0&&settings.general.prefetchAhead<=16?settings.general.prefetchAhead:2);};
  syncToggles();
  autoRead.addEventListener('change',()=>{try{backend.updateGeneral({autoRead:autoRead.checked});notice(autoRead.checked?'新回复写完后会自动整楼朗读':'已关闭新回复自动朗读');}catch(error){autoRead.checked=!autoRead.checked;notice(error.message);}});
  chime.addEventListener('change',()=>{try{backend.updateGeneral({completionChime:chime.checked});notice(chime.checked?'整楼播完会响提示音':'已关闭整楼播完提示音');}catch(error){chime.checked=!chime.checked;notice(error.message);}});
  clickResume.addEventListener('change',()=>{try{backend.updateGeneral({clickResume:clickResume.checked});notice(clickResume.checked?'点击台词会从这句继续往下读（需开启整篇朗读）':'已关闭点击台词续读，点击只读这一句');}catch(error){clickResume.checked=!clickResume.checked;notice(error.message);}});
  useCache.addEventListener('change',()=>{try{backend.updateGeneral({useCache:useCache.checked});notice(useCache.checked?'朗读会优先使用已缓存的语音':'已关闭朗读使用缓存：每次朗读都会重新生成语音');}catch(error){useCache.checked=!useCache.checked;notice(error.message);}});
- prefetch.addEventListener('change',()=>{const value=Number(prefetch.value);try{backend.updateGeneral({prefetchAhead:value});notice(value===0?'已关闭提前准备语音':`整楼朗读时会提前准备后面 ${value} 段语音`);}catch(error){prefetch.value=String(Number.isInteger(settings.general?.prefetchAhead)?settings.general.prefetchAhead:2);notice(error.message);}});
+ prefetch.addEventListener('change',()=>{const raw=String(prefetch.value??'').trim(),value=Number(raw);try{if(!raw||!Number.isInteger(value))throw Error('并发数无效：请填 0 到 16 的整数（0 = 关闭提前生成）');backend.updateGeneral({prefetchAhead:value});prefetch.value=String(settings.general?.prefetchAhead??value);notice(value===0?'已关闭提前生成语音':`整楼朗读时会同时生成最多 ${value} 段语音，一段生成完马上接着下一段，直到整楼生成完`);}catch(error){prefetch.value=String(Number.isInteger(settings.general?.prefetchAhead)?settings.general.prefetchAhead:2);notice(error.message);}});
+ appendTail.addEventListener('change',()=>{try{backend.updateGeneral({appendTailEnabled:appendTail.checked,appendTailText:appendTailText.value});notice(appendTail.checked?(appendTailText.value.trim()?'新回复写完后会在楼层末尾自动写入追加内容':'已开启结尾自动追加，请在右边输入要写入的内容'):'已关闭结尾自动追加');}catch(error){appendTail.checked=!appendTail.checked;notice(error.message);}});
+ const saveAppendTailText=()=>{const value=appendTailText.value;try{backend.updateGeneral({appendTailText:value});notice(value.trim()?'已保存结尾追加内容':'已清空结尾追加内容');}catch(error){appendTailText.value=String(settings.general?.appendTailText??'');notice(error.message);}};
+ appendTailText.addEventListener('change',saveAppendTailText);
+ appendTailText.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();appendTailText.blur();}});
  entry.querySelector('#sttts-entry-header').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.currentTarget.click();}});
  mount.append(entry);
 }

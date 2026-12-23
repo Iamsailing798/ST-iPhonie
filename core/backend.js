@@ -43,7 +43,7 @@ import { WALLET_LIMITS, PREMIUM, DECOR_KINDS, LEDGER_KINDS, premiumOf, decorKey,
 import { gptModels, DRAW_ENGINES, DRAW_ENGINE_NAMES, GPT_IMAGE_MODELS, GPT_QUALITIES, GPT_MAX_REFS, gptBase, gptSize, gptPrompt, gptGenerate, comfyUrl, comfySize, comfyPrompt, comfyValues, fillWorkflow, comfyGenerate, comfyCatalog, comfyLoras, comfyClips, comfyProgress, defaultWorkflow, tavernWorkflows, tavernWorkflow, orientationOf, DEFAULT_COMFY_WORKFLOW, COMFY_PARAM_KEYS } from './image-engines.js';
 import {activeLoraWorkflow} from './comfy-loras.js';
 import {keepOneOutput, switchNodesOff} from './comfy-graph.js';
-import { normalizeSettings, validateSettings, modelRules, freshState, builtinVoicePreset } from './state.js';
+import { normalizeSettings, validateSettings, modelRules, freshState } from './state.js';
 import { normalizeRoute, switchRouteEngine, removeRoute, withRoles, findRoute, cleanAliases, rolesSeen, ownKeyFor, roleStore } from './routes.js';
 import { cleanAddress, reachService, explainReach, detectService, scanTargets, findVoiceList, voiceIsName, API_PROBES } from './custom-detect.js';
 import { CUSTOM_DEFAULT, CUSTOM_SETS_MAX, officialSpeechService } from './custom-voice.js';
@@ -740,7 +740,7 @@ export class TTSBackend {
     updateGeneral(patch) {
         if (!patch || typeof patch !== 'object') throw Error('设置格式无效');
         const next = this.getState();
-        for (const key of ['voiceEnabled', 'hideStoryWaves', 'storyTools', 'selectionCollect', 'cacheEnabled', 'floatingEnabled', 'waveformEnabled', 'wallpaperMotion', 'stripVoice', 'voiceExample', 'autoVoice', 'voiceIsland', 'pregenerate', 'autoRead', 'completionChime', 'clickResume', 'useCache', 'manualVoiceBundleAudio']) if (key in patch) {
+        for (const key of ['voiceEnabled', 'hideStoryWaves', 'storyTools', 'selectionCollect', 'cacheEnabled', 'floatingEnabled', 'waveformEnabled', 'wallpaperMotion', 'stripVoice', 'voiceExample', 'autoVoice', 'voiceIsland', 'pregenerate', 'autoRead', 'completionChime', 'clickResume', 'useCache', 'manualVoiceBundleAudio', 'appendTailEnabled']) if (key in patch) {
             if (typeof patch[key] !== 'boolean') throw Error('开关设置无效'); next.general[key] = patch[key];
         }
         // 配音方式: the story model writes the voice tags itself ('inline'), or they are added after the reply ('separate').
@@ -758,8 +758,12 @@ export class TTSBackend {
         }
         if ('prefetchAhead' in patch) {
             const value = Number(patch.prefetchAhead);
-            if (!Number.isInteger(value) || value < 0 || value > 4) throw Error('预生成段数无效');
+            if (!Number.isInteger(value) || value < 0 || value > 16) throw Error('并发数无效：请填 0 到 16 的整数（0 = 关闭提前生成）');
             next.general.prefetchAhead = value;
+        }
+        if ('appendTailText' in patch) {
+            if (typeof patch.appendTailText !== 'string' || patch.appendTailText.length > 4000) throw Error('追加内容无效');
+            next.general.appendTailText = patch.appendTailText;
         }
         return this.save(next);
     }
@@ -959,7 +963,7 @@ export class TTSBackend {
     }
     previewPrompt(preset) {
         const state = preset ? { ...this.seen, activePreset: preset.id, presets: [clone(preset)] } : this.seen;
-        return promptPlan(state, modelRules(state), null, builtinVoicePreset()).map(entry => entry.text).join('\n\n');
+        return promptPlan(state, modelRules(state)).map(entry => entry.text).join('\n\n');
     }
     parse(text) {
         // 心声 and 电话 written the story's own way (*…* and the like, as the 配音预设 says) play as such.
@@ -5090,7 +5094,7 @@ export class TTSBackend {
             saveConnection: (engine, patch) => this.saveConnection(engine, patch),
             savePreset: preset => this.savePreset(preset), deletePreset: id => this.deletePreset(id), selectPreset: id => this.selectPreset(id),
             validatePreset: preset => { try { validatePreset(preset); return ''; } catch (error) { return message(error); } },
-            previewPrompt: preset => this.previewPrompt(preset), promptPlan: () => clone(promptPlan(this.seen, modelRules(this.seen), null, builtinVoicePreset())), rolesHere: () => clone(this.seen.routes), parse: text => this.parse(text),
+            previewPrompt: preset => this.previewPrompt(preset), promptPlan: () => clone(promptPlan(this.seen, modelRules(this.seen))), rolesHere: () => clone(this.seen.routes), parse: text => this.parse(text),
             voiceBalance: (engine, refresh) => this.voiceBalance(engine, refresh), keyStatus: engine => this.keyStatus(engine), keyHint: engine => this.keyHint(engine), keyPool: engine => this.keyPool(engine), keyList: engine => this.keyList(engine), keyNote: (engine, selector) => this.keyNote(engine, selector), setKeyNote: (engine, note, selector) => this.setKeyNote(engine, note, selector), addKeys: (engine, value) => this.addKeys(engine, value), removeKey: (engine, index) => this.removeKey(engine, index), useKey: (engine, index) => this.useKey(engine, index), setKey: (engine, key) => this.setKey(engine, key), clearKey: engine => this.clearKey(engine),
             setStyleCover: (id, blob) => this.setStyleCover(String(id), blob), clearStyleCover: id => this.clearStyleCover(String(id)),
             setRoleRef: (id, blob) => this.setRoleRef(String(id), blob), clearRoleRef: id => this.clearRoleRef(String(id)),

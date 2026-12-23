@@ -27,9 +27,27 @@ export function halves(text) {
 export { audioKind, mp3FromFrame } from './audio-bytes.js';
 
 const stopped = () => new DOMException('已停止', 'AbortError');
-// How many items after the one playing are prepared in advance when the setting is missing or invalid.
-// Configurable in 设置/扩展面板 (0 = off, 1 = old behaviour, 2 = default, up to 4).
+// How many lines are made at the same time while a reply plays when the setting is missing or invalid.
+// Configurable in 扩展面板 (0 = off, 1–16, default 2): it is a 并发数 — that many requests stay in flight until the
+// whole reply is made, not just the next few.
 const DEFAULT_LOOKAHEAD = 2;
+const MAX_LOOKAHEAD = 16;
+// Answers that mean "busy right now, ask again in a moment" rather than "this line cannot be made".
+const BUSY_CODES = new Set(['concurrent_limit_exceeded', 'too_many_concurrent_requests', 'rate_limit_exceeded', 'system_busy']);
+const BUSY_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+function busy(error) {
+ if (!error || error.name === 'AbortError') return false;
+ if (BUSY_CODES.has(error.code) || BUSY_STATUS.has(Number(error.status))) return true;
+ // fetch itself failed (network blip) or timed out.
+ return error.name === 'TypeError' || error.name === 'TimeoutError';
+}
+/** Waits ms, or rejects as stopped as soon as the signal aborts. */
+const rest = (ms, signal) => new Promise((resolve, reject) => {
+ if (signal?.aborted) { reject(stopped()); return; }
+ const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, ms);
+ const stop = () => { clearTimeout(timer); reject(stopped()); };
+ signal?.addEventListener('abort', stop, {once: true});
+});
 
 const copyLine = line => line ? { role: '', text: '', translation: '', emotion: '', ...structuredClone(line) } : null;
 function volumeValue(value) {
@@ -328,6 +346,7 @@ export class DialoguePlayer {
  stop(message = '已停止') {
   this.epoch++;
   this.ahead = new Map();
+  this.aheadFailed = new Set();
   this.controller?.abort();
   this.controller = null;
   this.sink.stop();
@@ -382,13 +401,18 @@ export class DialoguePlayer {
   * piece may run longer) is said in two parts cut at a sentence end, those again if need be, and the parts joined.
   */
  async say(engine, connection, route, line, request, signal, depth = 0) {
-  try { return await this.providers.synthesize(request, signal); }
-  catch (error) {
-   const parts = depth < 4 && tooLong(error) ? halves(line.text) : null;
-   if (!parts) throw error;
-   const audio = [];
-   for (const text of parts) { const part = { ...line, text }; audio.push(await this.say(engine, connection, route, part, this.buildVoiceRequest(engine, connection, route, part), signal, depth + 1)); }
-   return joinAudio(audio);
+  for (let attempt = 0; ; attempt++) {
+   try { return await this.providers.synthesize(request, signal); }
+   catch (error) {
+    // Busy right now (同时生成的太多 / 请求太频繁 / 网络断了一下): wait a little and ask again. The lines made ahead are
+    // made at the same time as the one playing, so without this a refusal would fail the line (and end the reading).
+    if (attempt < 3 && busy(error) && !signal?.aborted) { await rest(700 * 2 ** attempt, signal); continue; }
+    const parts = depth < 4 && tooLong(error) ? halves(line.text) : null;
+    if (!parts) throw error;
+    const audio = [];
+    for (const text of parts) { const part = { ...line, text }; audio.push(await this.say(engine, connection, route, part, this.buildVoiceRequest(engine, connection, route, part), signal, depth + 1)); }
+    return joinAudio(audio);
+   }
   }
  }
  buildVoiceRequest(engine, connection, route, line) {
@@ -494,24 +518,47 @@ export class DialoguePlayer {
   const route = findRoute(s.routes, line.role);
   if (!route?.voice?.trim() && !(route?.engine === 'fish' && s.connections.fish.params.references.length) && !(route?.engine === 'mini' && s.connections.mini.params.timbre_weights.length)) return null;
   const made = this.make(line, route, s, signal, () => {}, () => !signal.aborted && this.valid());
-  made.catch(() => {});
-  made.then(value => value && this.sink.warm?.(value.blob)).catch(() => {});
-  return { index, made };
+  const entry = { index, made, done: false, failed: false };
+  const settled = ok => {
+   entry.done = true;
+   // Stopped (or the reply changed): the queue this entry belonged to is gone.
+   if (signal.aborted) return;
+   if (!ok) {
+    entry.failed = true;
+    // A line that could not be made ahead is left to its turn (run() makes it there, where the error can be shown),
+    // and it does not keep a place in the 并发数.
+    if (this.ahead?.get(index) === entry) this.ahead.delete(index);
+    this.aheadFailed?.add(index);
+   }
+   // One request finished: start the next line still waiting, so that many requests stay in flight until all are made.
+   this.prefetchAhead(signal);
+  };
+  made.then(value => { if (value) Promise.resolve(this.sink.warm?.(value.blob)).catch(() => {}); settled(true); }, () => settled(false));
+  return entry;
  }
- /** Keeps the configured number of upcoming items made while the current one plays, so short pieces do not leave a gap. */
+ /**
+  * 并发生成: keeps up to the configured number of lines being made at once, from the line after the one playing to the
+  * end of the reply. Whenever one finishes, the next line waiting starts, so the requests in flight stay at that number
+  * until the whole reply is made (not only the next few lines: a ready line does not hold a place).
+  */
  prefetchAhead(signal) {
-  if (!this.lookahead) return;
+  if (!this.lookahead || !this.controller || signal?.aborted) return;
   const s = this.settingsOverride || this.settings();
   const value = Number(s.general?.prefetchAhead);
-  const depth = Number.isInteger(value) && value >= 0 && value <= 4 ? value : DEFAULT_LOOKAHEAD;
+  const limit = Number.isInteger(value) && value >= 0 && value <= MAX_LOOKAHEAD ? value : DEFAULT_LOOKAHEAD;
   if (!(this.ahead instanceof Map)) this.ahead = new Map();
-  for (const index of this.ahead.keys()) if (index <= this.index || index > this.index + depth) this.ahead.delete(index);
-  if (!depth) return;
-  const last = Math.min(this.queue.length - 1, this.index + depth);
-  for (let index = this.index + 1; index <= last; index++) {
-   if (this.ahead.has(index)) continue;
+  if (!(this.aheadFailed instanceof Set)) this.aheadFailed = new Set();
+  for (const index of [...this.ahead.keys()]) if (index <= this.index) this.ahead.delete(index);
+  if (!limit) return;
+  let inFlight = 0;
+  for (const entry of this.ahead.values()) if (!entry.done && !entry.failed) inFlight++;
+  // 旁白 read by the system voice and lines without a voice are not made here and do not count as one of the requests.
+  for (let index = this.index + 1; index < this.queue.length && inFlight < limit; index++) {
+   if (this.ahead.has(index) || this.aheadFailed.has(index)) continue;
    const entry = this.makeAhead(index, signal);
-   if (entry) this.ahead.set(index, entry);
+   if (!entry) continue;
+   this.ahead.set(index, entry);
+   inFlight++;
   }
  }
  async finishedLine(epoch) {
@@ -535,6 +582,8 @@ export class DialoguePlayer {
      this.line = line; this.speaker = line.role; this.engine = 'system'; this.requestKey = null; this.pending = null;
      if (!this.speech) { if (!this.skipped.includes('旁白（这个浏览器不能系统朗读）')) this.skipped.push('旁白（这个浏览器不能系统朗读）'); this.index++; continue; }
      if (!await this.waitForResume(epoch)) return;
+     // 旁白 is spoken by the browser, so the voice lines after it are made now: the next line is ready when it ends.
+     this.prefetchAhead(signal);
      for (let said = false; !said;) {
       this.emit('playing', '正在朗读 · ' + line.role);
       try { await this.speech.speak(line.text, { voice: s.narration.systemVoice, rate: s.narration.rate, volume: this.volume }, signal); said = true; }

@@ -75,7 +75,7 @@ export function presetsApp(ctx) {
     {
       const o = ops(kind), active = o.active();
       const draw = api.getState().draw;
-      const noPreset = kind === 'tts' ? `<button class="preset-card" data-action="no-preset"${active === NO_PRESET ? ' data-active' : ''}><span class="mini-tile" style="--t1:#a9b2bf;--t2:#697382;--tac:#fff">${icon('close')}</span><span><strong>不使用任何预设</strong><small>不注入列表里的任何预设，正文改用内置默认台词规则（<tts>）</small></span>${active === NO_PRESET ? plate('使用中') : icon('next')}</button>` : '';
+      const noPreset = kind === 'tts' ? `<button class="preset-card" data-action="no-preset"${active === NO_PRESET ? ' data-active' : ''}><span class="mini-tile" style="--t1:#a9b2bf;--t2:#697382;--tac:#fff">${icon('close')}</span><span><strong>不使用任何预设</strong><small>正文不注入配音预设规则，已有的台词标签照常识别</small></span>${active === NO_PRESET ? plate('使用中') : icon('next')}</button>` : '';
       body = (kind === 'draw' && !draw.enabled ? '<p class="hint">正文出图没有开启，在「设置 → 正文 → 正文出图」里打开后，使用中的绘图预设才会加进聊天请求。</p>' : '')
         + noPreset
         + o.list().map(p => `<button class="preset-card" data-action="edit-preset" data-kind="${kind}" data-id="${esc(p.id)}"${p.id === active ? ' data-active' : ''}>${tile(app)}<span><strong>${esc(p.name || '未命名预设')}</strong><small>${kind === 'chat' ? `读正文 ${p.context} 条 · 聊天记录 ${p.history} 条` : kind === 'draw' ? `每条回复 ${p.count} 张 · ${p.entries.length} 条规则` : `${p.entries.length} 条规则 · ${esc(positions.find(x => x[0] === p.injection.position)?.[1] || '')}`}</small></span>${p.id === active ? plate('使用中') : icon('next')}</button>`).join('')
@@ -83,7 +83,7 @@ export function presetsApp(ctx) {
           ? '绘图预设是给正文模型看的出图规则：什么时候出图、标签怎么写。画师串和固定 tag 在绘图 App 的“画风”里。'
           : kind === 'chat'
           ? '聊天预设决定手机里的联系人怎么回消息、朋友圈怎么发、能看到多少剧情，以及“带进剧情”时怎么写进下一次正文。每条规则可以选用在私聊、群聊还是朋友圈。手机聊天和朋友圈单独生成，不会写进正文。'
-          : '配音预设让模型把台词写成带 TTS 标签的格式。角色配音不在预设里，切换预设不会改动角色。选「不使用任何预设」时列表里的自定义预设都不注入，正文改用内置默认台词规则（<tts> 格式），模型照常写配音标签，声波、台词小窗和朗读都能用。')}</div>`;
+          : '配音预设让模型把台词写成带 TTS 标签的格式。角色配音不在预设里，切换预设不会改动角色。选「不使用任何预设」时不向正文和回复后单独配音注入任何配音预设规则，模型按角色卡自己写；已有的 <tts> 台词仍能识别、显示声波和朗读。')}</div>`;
     }
     v.draw(heading('预设', btn('add-menu', icon('add'), 'round-button', `aria-label="新增${label}预设"`), 'Preset · 3 类') + tabs + `<button class="list-row" data-action="system-rules">${icon('sliders')}<span><strong>系统提示词</strong><small>输出格式、附加规则与请求模板</small></span>${icon('next')}</button>` + body);
   }
@@ -454,7 +454,7 @@ export function presetsApp(ctx) {
     const index = Number(el.dataset.index);
     switch (el.dataset.action) {
       case 'kind': kind = el.dataset.kind; render(); break;
-      case 'no-preset': api.selectPreset(NO_PRESET); ctx.notify('已关闭配音预设：改用内置默认台词规则，配音照常可用'); render(); break;
+      case 'no-preset': api.selectPreset(NO_PRESET); ctx.notify('已关闭配音预设：正文不再注入任何预设规则'); render(); break;
       // ＋: a new preset, or one from a file (a label holds the file input, so phones open the picker on the tap).
       case 'add-menu': {
         const label = KINDS.find(k => k[0] === kind)[1];

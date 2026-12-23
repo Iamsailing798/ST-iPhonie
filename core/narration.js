@@ -51,18 +51,21 @@ export function narrationPieces(text) {
  * lines: the reply's voice lines with their places (start, end). Lines inside a skipped part are not read either.
  */
 export function readingPlan(raw, lines, skip = NARRATION_SKIP, body = NARRATION_BODY) {
-  const {text, masked, contains} = storyScope(raw, {skip, body});
-  const hidden = (a, b) => !contains(a, b);
-  const out = [], prose = (a, b) => { for (const p of narrationPieces(masked.slice(a, b))) out.push({narration: p}); };
-  let at = 0;
-  [...lines].map((l, i) => ({l, i})).filter(x => Number.isFinite(x.l?.start)).sort((a, b) => a.l.start - b.l.start).forEach(({l, i}) => {
-    if (l.start < at) return;
-    prose(at, l.tagOnly&&Number.isFinite(l.displayStart)?Math.max(at,l.displayStart):l.start);
-    if (!hidden(l.start, l.end)) out.push({line: i});
-    at = l.end;
-  });
-  prose(at, text.length);
-  return out;
+ const {text, masked, contains} = storyScope(raw, {skip, body});
+ // A line written as a voice tag is said wherever it is, unless it sits in a skipped part (小剧场, 状态栏, thinking…):
+ // the tag 结尾自动追加 adds sits after the reply, often outside the 正文标签, and must still be read.
+ const unread = storyScope(raw, {skip, body: []});
+ const hidden = (a, b) => !contains(a, b);
+ const out = [], prose = (a, b) => { for (const p of narrationPieces(masked.slice(a, b))) out.push({narration: p}); };
+ let at = 0;
+ [...lines].map((l, i) => ({l, i})).filter(x => Number.isFinite(x.l?.start)).sort((a, b) => a.l.start - b.l.start).forEach(({l, i}) => {
+  if (l.start < at) return;
+  prose(at, l.tagOnly&&Number.isFinite(l.displayStart)?Math.max(at,l.displayStart):l.start);
+  if (!hidden(l.start, l.end) || unread.contains(l.start, l.end)) out.push({line: i});
+  at = l.end;
+ });
+ prose(at, text.length);
+ return out;
 }
 
 // ---------- 系统朗读 ----------
